@@ -42,6 +42,7 @@ from arr.service.api_models import (
     ActionResult,
     AgentChanges,
     AgentState,
+    ApiException,
     ApprovalItem,
     AppSettings,
     ChannelInfo,
@@ -51,6 +52,7 @@ from arr.service.api_models import (
     DecisionRequest,
     DecisionResponse,
     DuplicateSkillRequest,
+    ErrorCode,
     FixedRule,
     GlobalCounts,
     LogEntry,
@@ -60,12 +62,15 @@ from arr.service.api_models import (
     MandateUpdate,
     Message,
     MessagesPage,
+    OpenFolderResult,
     PostMessageRequest,
     ProfileActionResult,
     ProfileInfo,
     ProfileUsage,
+    ProjectContext,
     ProjectInfo,
     ProjectSetupResult,
+    ProjectSkills,
     ResolveResult,
     RunAction,
     RunDetail,
@@ -73,8 +78,11 @@ from arr.service.api_models import (
     RunInputs,
     RunResults,
     RunsPage,
+    SaveProjectContextRequest,
     SaveSkillFileRequest,
     SaveSkillFileResult,
+    SetContextBlockRequest,
+    SetProjectSkillsRequest,
     SetupState,
     SkillChangeResult,
     SkillFile,
@@ -387,6 +395,41 @@ class RealApi:
 
     async def setup_project(self, name: str) -> ProjectSetupResult:
         return await self.setup.setup_project(name)
+
+    # The project prototype (W4c-02) runs only on the sample data (`arr gui --mock`); the
+    # service opens nothing and writes nothing into project folders until it is built for real.
+
+    @staticmethod
+    def _project_prototype() -> ApiException:
+        return ApiException.of(
+            ErrorCode.NOT_ALLOWED,
+            "Das kommt im nächsten Schritt: VS Code, CLAUDE.md und Skills je Projekt gibt es "
+            "bisher nur im Prototyp mit Beispieldaten.",
+        )
+
+    async def get_project_context(self, name: str) -> ProjectContext:
+        raise self._project_prototype()
+
+    async def save_project_context(
+        self, name: str, request: SaveProjectContextRequest
+    ) -> ProjectContext:
+        raise self._project_prototype()
+
+    async def set_project_block(
+        self, name: str, kind: str, request: SetContextBlockRequest
+    ) -> ProjectContext:
+        raise self._project_prototype()
+
+    async def get_project_skills(self, name: str) -> ProjectSkills:
+        raise self._project_prototype()
+
+    async def set_project_skills(
+        self, name: str, request: SetProjectSkillsRequest
+    ) -> ProjectSkills:
+        raise self._project_prototype()
+
+    async def open_project_in_vscode(self, name: str) -> OpenFolderResult:
+        raise self._project_prototype()
 
     async def get_app_settings(self) -> AppSettings:
         return await self.setup.get_app_settings()

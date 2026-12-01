@@ -38,12 +38,15 @@ from arr.service.api_models import (
     MandateUpdate,
     Message,
     MessagesPage,
+    OpenFolderResult,
     PostMessageRequest,
     ProfileActionResult,
     ProfileInfo,
     ProfileUsage,
+    ProjectContext,
     ProjectInfo,
     ProjectSetupResult,
+    ProjectSkills,
     ResolveResult,
     RunAction,
     RunDetail,
@@ -52,8 +55,11 @@ from arr.service.api_models import (
     RunResults,
     RunsPage,
     RunSummary,
+    SaveProjectContextRequest,
     SaveSkillFileRequest,
     SaveSkillFileResult,
+    SetContextBlockRequest,
+    SetProjectSkillsRequest,
     SetupState,
     SkillChangeResult,
     SkillFile,
@@ -464,6 +470,36 @@ class ApiClient(Protocol):
 
     async def setup_project(self, name: str) -> ProjectSetupResult:
         """Repair the arr files of a project (`POST /api/projects/{name}/setup`)."""
+        ...
+
+    async def get_project_context(self, name: str) -> ProjectContext:
+        """The CLAUDE.md of a project with arr's blocks (W4c-02 prototype)."""
+        ...
+
+    async def save_project_context(
+        self, name: str, request: SaveProjectContextRequest
+    ) -> ProjectContext:
+        """Save the CLAUDE.md; a version changed outside is a `conflict` (W4c-02 prototype)."""
+        ...
+
+    async def set_project_block(
+        self, name: str, kind: str, request: SetContextBlockRequest
+    ) -> ProjectContext:
+        """Insert one of arr's blocks at the end or take it out (W4c-02 prototype)."""
+        ...
+
+    async def get_project_skills(self, name: str) -> ProjectSkills:
+        """The skills Claude Code gets in a project (W4c-02 prototype)."""
+        ...
+
+    async def set_project_skills(
+        self, name: str, request: SetProjectSkillsRequest
+    ) -> ProjectSkills:
+        """Choose all skills or a list for Claude Code in a project (W4c-02 prototype)."""
+        ...
+
+    async def open_project_in_vscode(self, name: str) -> OpenFolderResult:
+        """Open the project folder in VS Code; the path comes from arr (W4c-02 prototype)."""
         ...
 
     async def get_skill_file(self, name: str, path: str) -> SkillFile:

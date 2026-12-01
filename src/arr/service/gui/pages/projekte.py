@@ -5,6 +5,11 @@ project: set-up checks with „Reparieren“, „Mit Claude Code arbeiten“ wit
 latest runs, folders, size. Dialogs „Neues Projekt“ (folder name with live path, title, the
 files arr creates) and „Vorhandenen Ordner einrichten“ (arr adds only missing arr files, G8).
 `/projekte/<name>` opens a project with the focus on its title; `?neu=1` opens „Neues Projekt“.
+
+Prototype W4c-02 (sample data only, docs/11 §3.5, Z4): „In VS Code öffnen“ beside the Finder
+button, the tabs „CLAUDE.md“ (`?ansicht=claude-md`, editor with `&bearbeiten=1`; arr's blocks
+with a checkbox each) and „Skills“ (`?ansicht=skills`, skills for Claude Code). The service
+answers these with `not_allowed`: the page then shows the three parts locked with a sentence.
 """
 
 import re
@@ -14,16 +19,19 @@ from nicegui import ui
 from arr.service.api_client import ApiClient
 from arr.service.api_models import SLUG as API_SLUG
 from arr.service.api_models import (
+    Action,
     ApiException,
     CreateProjectRequest,
+    ErrorCode,
     LiveEvent,
     ProjectCheck,
+    ProjectContext,
     ProjectInfo,
     RunsPage,
     Severity,
 )
 from arr.service.gui import format as fmt
-from arr.service.gui.app import get_api
+from arr.service.gui.app import STATIC_DIR, STATIC_URL, get_api
 from arr.service.gui.components.badge import badge_html, run_badges_html
 from arr.service.gui.components.banner import empty_state_html
 from arr.service.gui.components.base import button, esc, icon, raw, set_disabled
@@ -37,6 +45,9 @@ from arr.service.gui.components.page_state import (
     state_api,
     use_screen_assets,
 )
+from arr.service.gui.components.project_context import ProjectContextPanel
+from arr.service.gui.components.project_skills import ProjectSkillsPanel
+from arr.service.gui.components.skill_editor import install_editor_js
 from arr.service.gui.layout import Frame
 from arr.service.gui.texts import Status
 
@@ -45,6 +56,20 @@ NEW_FILES = "CLAUDE.md (mit arr-Block), AGENTS.md, .mcp.json, Skill-Links, proje
 NEW_FILES += "Ordner notes/, tex/, code/, results/"
 OK = Status("st-ok", "check", "eingerichtet")
 INCOMPLETE = Status("st-warn", "warning", "unvollständig")
+VIEWS = {"claude-md": "CLAUDE.md", "skills": "Skills"}
+"""Tabs of the prototype (W4c-02), `?ansicht=`."""
+NOT_YET = "Kommt im nächsten Schritt."
+NOT_YET_NOTE = (
+    "„In VS Code öffnen“, die CLAUDE.md und die Skills je Projekt kommen im nächsten Schritt; "
+    "bisher gibt es sie nur im Prototyp mit Beispieldaten."
+)
+
+
+def opens_editor(action: Action) -> bool:
+    """Whether a check's action leads into the CLAUDE.md editor of the prototype (a link);
+    every other action, e.g. „Reparieren“ of the service, stays a button that repairs."""
+    url = action.url
+    return url.startswith("/projekte/") and "ansicht=claude-md" in url and "bearbeiten=1" in url
 
 
 def project_item_html(project: ProjectInfo, selected: bool) -> str:
@@ -73,11 +98,24 @@ def project_item_html(project: ProjectInfo, selected: bool) -> str:
 class ProjektePage:
     """State of one Projekte page (one browser tab)."""
 
-    def __init__(self, frame: Frame, api: ApiClient, *, name: str, new: str) -> None:
+    def __init__(
+        self,
+        frame: Frame,
+        api: ApiClient,
+        *,
+        name: str,
+        new: str,
+        view: str = "",
+        editing: bool = False,
+        zustand: str = "",
+    ) -> None:
         self.frame = frame
         self.api = api
         self.name = name
         self.new = new
+        self.view = view if view in VIEWS else ""
+        self.editing = editing and self.view == "claude-md"
+        self.zustand = zustand
         self.projects: list[ProjectInfo] = []
 
     async def build(self) -> None:
@@ -165,6 +203,7 @@ class ProjektePage:
         # without the folder only what arr keeps itself is readable: the runs (G4)
         missing = any(c.key == "folder" and not c.ok for c in project.checks)
         locked = "Der Ordner fehlt. Suche ihn zuerst mit „Ordner suchen“."
+        context, not_yet = await self._probe(project, missing)
         with box, ui.element("div").classes("card"):
             with ui.element("div").classes("card-head"):
                 raw(
@@ -184,6 +223,15 @@ class ProjektePage:
                     if missing:
                         set_disabled(finder, True)
                         finder.props(f'title="{esc(locked)}"')
+                    vscode = button(
+                        "In VS Code öffnen",
+                        lambda: self._open_vscode(project.name),
+                        classes="btn btn-sm",
+                    )
+                    vscode.mark("open-vscode")
+                    if missing or not_yet:
+                        set_disabled(vscode, True)
+                        vscode.props(f'title="{esc(locked if missing else NOT_YET)}"')
                     raw(
                         f'<button type="button" class="btn btn-sm" data-copy="{esc(project.path)}"'
                         f' aria-label="Pfad von {esc(project.name)} kopieren">Pfad kopieren'
@@ -204,12 +252,13 @@ class ProjektePage:
                             "Projekt</a>",
                             tag="span",
                         )
-            raw(
-                '<nav class="tabs" aria-label="Ansicht" style="margin-bottom:12px">'
-                '<a class="active" aria-current="page" href="#">Übersicht</a>'
-                f'<a href="/runs?projekt={esc(project.name)}">Runs <span class="n">'
-                f"{project.runs.total}</span></a></nav>"
-            )
+            view = "" if not_yet else self.view
+            raw(self._tabs_html(project, view, not_yet))
+            if not_yet:
+                raw(f'<p class="small muted proto-note" data-proto-locked>{esc(NOT_YET_NOTE)}</p>')
+            if view:
+                await self._render_view(project, view, context, missing)
+                return
             with ui.element("div").classes("grid-2e"):
                 with ui.element("div"):
                     raw("<h3>Einrichtung</h3>")
@@ -242,6 +291,84 @@ class ProjektePage:
                         f"{esc(fmt.when(project.modified_at, now))}</div>"
                     )
 
+    # --- prototype W4c-02: VS Code, CLAUDE.md, skills -------------------------------------------
+
+    async def _probe(
+        self, project: ProjectInfo, missing: bool
+    ) -> tuple[ProjectContext | None, bool]:
+        """The CLAUDE.md of the project, and whether the prototype's parts are not there yet
+        (the service answers `not_allowed`: locked with a sentence, no error banner). Asked
+        also when the folder is missing, so the service shows every project the same way."""
+        try:
+            return await self.api.get_project_context(project.name), False
+        except ApiException as exc:
+            return None, exc.error.code is ErrorCode.NOT_ALLOWED
+
+    def _href(self, name: str, view: str = "", *, edit: bool = False) -> str:
+        query = [f"ansicht={view}"] if view else []
+        if edit:
+            query.append("bearbeiten=1")
+        if self.zustand:
+            query.append(f"zustand={self.zustand}")
+        return f"/projekte/{name}" + (f"?{'&'.join(query)}" if query else "")
+
+    def _tabs_html(self, project: ProjectInfo, view: str, not_yet: bool) -> str:
+        current = ' class="active" aria-current="page"'
+        tabs = [
+            f'<a{current if not view else ""} href="{esc(self._href(project.name))}">Übersicht</a>'
+        ]
+        for key, label in VIEWS.items():
+            if not_yet:
+                tabs.append(
+                    f'<span class="tab-off" aria-disabled="true" title="{esc(NOT_YET)}">'
+                    f"{esc(label)}</span>"
+                )
+            else:
+                href = esc(self._href(project.name, key))
+                tabs.append(
+                    f'<a{current if view == key else ""} href="{href}" data-tab="{key}">'
+                    f"{esc(label)}</a>"
+                )
+        tabs.append(
+            f'<a href="/runs?projekt={esc(project.name)}">Runs <span class="n">'
+            f"{project.runs.total}</span></a>"
+        )
+        return (
+            '<nav class="tabs" aria-label="Ansicht" style="margin-bottom:12px">'
+            f"{''.join(tabs)}</nav>"
+        )
+
+    async def _render_view(
+        self, project: ProjectInfo, view: str, context: ProjectContext | None, missing: bool
+    ) -> None:
+        if missing:
+            raw(
+                '<p class="small muted" data-view-missing>Nicht lesbar, solange der Ordner fehlt. '
+                "Suche ihn zuerst in der Übersicht mit „Ordner suchen“.</p>"
+            )
+            return
+        if view == "skills":
+            await ProjectSkillsPanel(self.api, project.name, toast=self.frame.toast).build()
+            return
+        panel = ProjectContextPanel(
+            self.api,
+            project.name,
+            toast=self.frame.toast,
+            editing=self.editing,
+            edit_href=self._href(project.name, "claude-md", edit=True),
+            done_href=self._href(project.name, "claude-md"),
+            on_changed=lambda _ctx: self._refresh_list(),
+        )
+        await panel.build(context)
+
+    async def _open_vscode(self, name: str) -> None:
+        try:
+            result = await self.api.open_project_in_vscode(name)
+        except ApiException as exc:
+            self.frame.toast(exc.error.message, error=True)
+            return
+        self.frame.toast(result.message)
+
     def _check_row(
         self, project: ProjectInfo, check: ProjectCheck, *, unknown: bool = False
     ) -> None:
@@ -268,7 +395,13 @@ class ProjektePage:
                 )
                 action = check.action
                 if not ok and action is not None:
-                    if check.key == "folder":
+                    if opens_editor(action):  # prototype: a lone mark is fixed in the editor
+                        raw(
+                            f'<a class="btn btn-sm" href="{esc(action.url)}">'
+                            f"{esc(action.label)}</a>",
+                            tag="span",
+                        )
+                    elif check.key == "folder":
                         button(
                             action.label,
                             lambda: self.frame.toast(
@@ -282,7 +415,7 @@ class ProjektePage:
                             action.label,
                             lambda: self._repair(project.name),
                             classes="btn btn-sm",
-                        ).mark("repair")
+                        ).mark("repair", f"repair-{check.key}")
 
     def _runs_html(self, runs: RunsPage | None, project: ProjectInfo) -> str:
         if runs is None:
@@ -447,9 +580,14 @@ class ProjektePage:
 def register() -> None:
     """Register `/projekte` and `/projekte/<name>` (docs/08 §5.6, §4.3)."""
 
-    async def show(name: str, zustand: str, neu: str) -> None:
+    async def show(
+        name: str, zustand: str, neu: str, ansicht: str = "", bearbeiten: str = ""
+    ) -> None:
         api = state_api(get_api(), zustand, "projekte")
         use_screen_assets()
+        install_editor_js()
+        version = int(max(p.stat().st_mtime for p in STATIC_DIR.iterdir()))
+        ui.add_head_html(f'<link rel="stylesheet" href="{STATIC_URL}/projects.css?v={version}">')
         title = name or "Projekte"
         frame = Frame(
             api,
@@ -459,7 +597,15 @@ def register() -> None:
             focus="#project-title" if name else None,
         )
         await frame.start()
-        page = ProjektePage(frame, api, name=name, new=neu)
+        page = ProjektePage(
+            frame,
+            api,
+            name=name,
+            new=neu,
+            view=ansicht,
+            editing=bearbeiten == "1",
+            zustand=zustand,
+        )
         await page.build()
 
     @ui.page("/projekte")
@@ -467,5 +613,7 @@ def register() -> None:
         await show("", zustand, neu)
 
     @ui.page("/projekte/{name}")
-    async def projekt(name: str, zustand: str = "", neu: str = "") -> None:
-        await show(name, zustand, neu)
+    async def projekt(
+        name: str, zustand: str = "", neu: str = "", ansicht: str = "", bearbeiten: str = ""
+    ) -> None:
+        await show(name, zustand, neu, ansicht, bearbeiten)

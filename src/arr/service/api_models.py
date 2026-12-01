@@ -1611,6 +1611,107 @@ class ProjectInfo(ApiModel):
     read_dirs: list[str] = Field(default_factory=list)
 
 
+# Project prototype (W4c-02, docs/11 §3.4, §3.5): CLAUDE.md with arr's blocks, skills per
+# project, „In VS Code öffnen“. Only the mock implements it; the service answers `not_allowed`.
+#
+#     GET  /api/projects/{name}/context              ProjectContext   [get_project_context]
+#     PUT  /api/projects/{name}/context              SaveProjectContextRequest → ProjectContext
+#                                                                     [save_project_context]
+#     PUT  /api/projects/{name}/context/blocks/{kind}  SetContextBlockRequest → ProjectContext
+#                                                                     [set_project_block]
+#     GET  /api/projects/{name}/skills               ProjectSkills    [get_project_skills]
+#     PUT  /api/projects/{name}/skills               SetProjectSkillsRequest → ProjectSkills
+#                                                                     [set_project_skills]
+#     POST /api/projects/{name}/open/vscode          OpenFolderResult [open_project_in_vscode]
+
+
+class ContextBlock(ApiModel):
+    """A section arr puts into the CLAUDE.md of a project, as a marked block
+    `<!-- arr:KIND -->…<!-- /arr:KIND -->` (docs/11 §3.4). It is for Claude Code in the project
+    and never goes to research agents."""
+
+    kind: str
+    title: str
+    description: str = Field(description="One sentence: what the block holds")
+    off_hint: str = Field(description="What it means when the block is off")
+    present: bool
+
+
+class ContextIssue(ApiModel):
+    """A mark without its partner in the CLAUDE.md: line of the mark and a German sentence."""
+
+    kind: str
+    line: int = Field(ge=1)
+    message: str
+
+
+class ProjectContext(ApiModel):
+    """The CLAUDE.md of a project with arr's blocks (W4c-02).
+
+    `version` is the content hash; saving or switching a block with an older one is a
+    `conflict` (changed outside). A file with `issues` is saved too; its blocks cannot be
+    switched until the marks are fixed.
+    """
+
+    project: str
+    path: str
+    content: str
+    version: str
+    size: int = Field(ge=0)
+    blocks: list[ContextBlock] = Field(default_factory=list)
+    issues: list[ContextIssue] = Field(default_factory=list)
+
+
+class SaveProjectContextRequest(ApiModel):
+    """Save the whole CLAUDE.md; `version` is `ProjectContext.version` of the shown text."""
+
+    content: str
+    version: str
+
+
+class SetContextBlockRequest(ApiModel):
+    """Insert a block at the end (`present: true`) or take it out; the rest stays as it is."""
+
+    present: bool
+    version: str
+
+
+class ProjectSkill(ApiModel):
+    """A skill Claude Code may get in a project (audience `user` or `both`)."""
+
+    name: str
+    kind: SkillKind
+    description: str
+    active: bool
+    locked: bool = False
+    reason: str | None = Field(default=None, description="Why it is locked, German")
+
+
+class ProjectSkills(ApiModel):
+    """The skills of Claude Code in a project: `all` (`skills: all` in `project.yaml`) or a
+    `list`; `hidden` names the skills for research agents only, never offered here."""
+
+    project: str
+    mode: Literal["all", "list"]
+    skills: list[ProjectSkill] = Field(default_factory=list)
+    hidden: list[str] = Field(default_factory=list)
+
+
+class SetProjectSkillsRequest(ApiModel):
+    """Choose `all` or a `list` of skill names (`arr` is always added)."""
+
+    mode: Literal["all", "list"]
+    skills: list[str] = Field(default_factory=list)
+
+
+class OpenFolderResult(ApiModel):
+    """Answer of „In VS Code öffnen“; the path always comes from arr, never from the request."""
+
+    path: str
+    opened: bool
+    message: str
+
+
 class SkillIssue(ApiModel):
     """A problem in a skill file (docs/08 §5.7 `issues[]`)."""
 
