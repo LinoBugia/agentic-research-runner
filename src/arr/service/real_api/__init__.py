@@ -442,3 +442,38 @@ class RealApi:
     async def check_mandate(self, name: str, update: MandateUpdate) -> MandateInfo:
         """Check a mandate text without saving it (`POST /api/mandates/{name}/check`)."""
         return await self.setup.check_mandate(name, update)
+
+    # -- actions: only the mock has them in this state (prototype) -----------------------------
+
+    async def list_actions(self) -> list[Any]:
+        raise _actions_not_here()
+
+    async def get_action(self, name: str) -> Any:
+        raise _actions_not_here()
+
+    async def get_action_file(self, name: str) -> Any:
+        raise _actions_not_here()
+
+    async def save_action_file(self, name: str, request: Any) -> Any:
+        raise _actions_not_here()
+
+    async def create_action(self, request: Any) -> Any:
+        raise _actions_not_here()
+
+    async def list_input_sources(self, project: str, kind: Any, run_id: str | None = None) -> Any:
+        raise _actions_not_here()
+
+    async def preview_action_start(self, request: Any) -> Any:
+        raise _actions_not_here()
+
+
+ACTIONS_NOT_HERE = (
+    "Actions gibt es in diesem Stand nur mit Beispieldaten (arr gui --mock). Der Ordner für "
+    "Actions folgt im nächsten Schritt."
+)
+
+
+def _actions_not_here() -> Exception:
+    from arr.service.api_models import ApiException, ErrorCode
+
+    return ApiException.of(ErrorCode.NOT_ALLOWED, ACTIONS_NOT_HERE)

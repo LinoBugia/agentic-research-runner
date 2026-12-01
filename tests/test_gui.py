@@ -102,6 +102,7 @@ async def test_navigation_reaches_every_page(api: MockApi) -> None:
             "Runs",
             "Projekte",
             "Skills",
+            "Actions",
             "Auth-Profile",
             "Usage",
             "Speicher",

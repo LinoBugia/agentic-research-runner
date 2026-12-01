@@ -1,0 +1,91 @@
+/* arr GUI – page „Actions“ and the mask „Action starten“ (prototype, research-docs/11 §3.5).
+   Loaded by pages/actions.py after screens.css; colours come from the variables of arr.css. */
+
+/* ---------- list ---------- */
+.act-split .list-item .act-oneline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.act-tags .act-fmt { background: var(--surface); border: 1px solid var(--border-strong); color: var(--text); }
+.act-kv { max-width: 760px; }
+.act-task-full { max-width: 760px; }
+
+/* ---------- overlay: full height at the right edge, the page stays behind ---------- */
+dialog.dlg.act-overlay {
+  width: min(1040px, 100vw - 32px); max-width: none; height: 100vh; max-height: 100vh;
+  margin: 0 0 0 auto; border-radius: 0; border-width: 0 0 0 1px;
+  display: none; flex-direction: column; padding: 0;
+}
+dialog.dlg.act-overlay[open] { display: flex; }
+.act-overlay .ov-head { display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s4) var(--s5) var(--s3); border-bottom: 1px solid var(--border); }
+.act-overlay .ov-title { flex: 1; min-width: 0; }
+.act-overlay .ov-title h2 { font-size: 18px; margin: 0 0 2px; }
+.act-overlay .ov-close { font-size: 22px; line-height: 1; padding: 2px 8px; }
+.act-overlay .ov-body { flex: 1; overflow: auto; padding: var(--s4) var(--s5); background: var(--bg); }
+.act-overlay .ov-foot { display: flex; justify-content: flex-end; gap: var(--s2); padding: var(--s3) var(--s5); border-top: 1px solid var(--border); background: var(--surface); }
+
+.act-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--s4); align-items: start; }
+.act-side { position: sticky; top: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s3) var(--s4); }
+.act-side h3 { margin: 0 0 8px; font-size: 15px; }
+.act-side .kv-tight { display: grid; gap: 2px var(--s2); grid-template-columns: 80px minmax(0, 1fr); margin: 0 0 8px; }
+.act-side .kv-tight dd { margin: 0; overflow-wrap: anywhere; }
+.act-side .dev { border: 1px solid var(--wait-strong); color: var(--wait); border-radius: var(--radius); padding: 6px 8px; margin: 8px 0; }
+.act-side .dev ul, .act-checks ul { margin: 4px 0 0; padding-left: 18px; }
+.act-checks { margin: 8px 0; font-size: 12.5px; }
+.act-sec { margin-bottom: var(--s3); }
+.act-sec > h3 { margin: 0 0 var(--s3); font-size: 15px; }
+.act-param { margin-bottom: var(--s3); }
+.act-param > .field { margin-bottom: 0; }
+.act-label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+.act-param .help { display: block; font-size: 12px; color: var(--text-2); margin-top: 2px; }
+.act-param .error { display: block; font-size: 12px; color: var(--err); font-weight: 600; }
+.act-param .changed { display: block; font-size: 12px; color: var(--run); }
+.act-fixed { background: var(--surface-2); border-radius: var(--radius); padding: 8px 10px; margin-bottom: var(--s3); }
+.act-fixed .kv-tight { display: grid; gap: 2px var(--s3); grid-template-columns: 130px minmax(0, 1fr); margin: 6px 0 0; }
+.act-fixed .kv-tight dd { margin: 0; }
+.act-task summary { cursor: pointer; }
+.act-task .prose { margin-top: 6px; }
+.act-limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); }
+.act-skills { display: flex; flex-direction: column; gap: 2px; }
+.act-dirs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.act-dirs .dir { display: inline-flex; gap: 4px; align-items: center; font-family: var(--mono); font-size: 12px; background: var(--surface-2); border-radius: 4px; padding: 0 4px; }
+.act-dirs .dir-add { display: flex; gap: 4px; }
+.act-dirs .dir-add input { width: 220px; font-size: 12.5px; padding: 3px 6px; }
+.act-input-list { display: flex; flex-direction: column; gap: 4px; margin: 0 0 6px; }
+.act-input { display: flex; flex-wrap: wrap; gap: 6px var(--s2); align-items: baseline; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.act-input > span:first-child { display: inline-flex; gap: 6px; align-items: baseline; flex: 1; min-width: 0; }
+.act-input .error { flex-basis: 100%; }
+.mono-wrap { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.act-preview { border-color: var(--text); margin-bottom: var(--s4); }
+.act-preview h3 { margin: 0 0 8px; }
+.act-preview h4 { margin: 12px 0 4px; font-size: 13px; }
+.act-preview .tbl td { overflow-wrap: anywhere; }
+
+/* ---------- input picker ---------- */
+dialog.dlg.act-picker { width: min(720px, 100vw - 32px); }
+.act-picker .db { max-height: 64vh; overflow: auto; }
+.act-family { margin: 8px 0 12px; }
+.act-family .tab-btn { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; margin-bottom: -1px; color: var(--text-2); cursor: pointer; font: inherit; }
+.act-family .tab-btn.active { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+.act-tree ul { margin-left: 22px; }
+.act-item { display: flex; flex-wrap: wrap; gap: 2px var(--s2); align-items: baseline; padding: 3px 0; }
+.act-item.locked label { color: var(--text-3); }
+.act-item .tag { margin-right: 2px; }
+.lock-reason { color: var(--text-2); }
+.lock-reason::before { content: "🔒 "; }
+.act-runs li.act-run { display: flex; flex-direction: column; gap: 1px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.act-runs li.act-run.locked b { color: var(--text-3); }
+.act-part { margin-top: 10px; }
+.act-part h4 { margin: 0 0 4px; font-size: 13px; }
+.act-part.locked { opacity: .85; }
+.act-sub { margin-left: 26px; }
+.act-run-title { margin: 6px 0 0; font-size: 15px; overflow-wrap: anywhere; }
+
+@media (max-width: 1100px) {
+  .act-grid { grid-template-columns: minmax(0, 1fr); }
+  .act-side { position: static; }
+  .act-limits { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .act-overlay * { scroll-behavior: auto; }
+}
+ul.plain { list-style: none; margin: 0; padding: 0; }
+.act-preview .tbl td:first-child { white-space: nowrap; }

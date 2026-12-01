@@ -498,3 +498,52 @@ class ApiClient(Protocol):
         (`POST /api/skills/start/update`, W4b-06b, F2); a changed one is never touched. With
         `dry_run` only which ones would be updated (`updatable`), nothing is written."""
         ...
+
+    # --- actions (prototype, research-docs/11 §3; only `MockApi` has them for now) ------------
+
+    async def list_actions(self) -> list["ActionInfo"]:
+        """The actions of the library, checked (`GET /api/actions`)."""
+        ...
+
+    async def get_action(self, name: str) -> "ActionInfo":
+        """One action, checked (`GET /api/actions/{name}`)."""
+        ...
+
+    async def get_action_file(self, name: str) -> "ActionFile":
+        """The whole file of an action (`GET /api/actions/{name}/file`)."""
+        ...
+
+    async def save_action_file(
+        self, name: str, request: "SaveActionFileRequest"
+    ) -> "SaveActionFileResult":
+        """Save the file of an action and check it; invalid files are saved too (`PUT …`)."""
+        ...
+
+    async def create_action(self, request: "CreateActionRequest") -> "ActionChangeResult":
+        """A new action with a filled head and a placeholder task (`POST /api/actions`)."""
+        ...
+
+    async def list_input_sources(
+        self, project: str, kind: "InputKind", run_id: str | None = None
+    ) -> list["InputSource"]:
+        """Sources for an input of `kind`: the tree of the project (file, folder), the runs of
+        the project (run kinds), or with `run_id` the parts of that run of this kind."""
+        ...
+
+    async def preview_action_start(self, request: "ActionStartRequest") -> "ActionStartPreview":
+        """What a start would do, with issues per field; starts nothing (prototype)."""
+        ...
+
+
+from arr.service.api_models import (  # noqa: E402 - the actions' part stays at the file's end
+    ActionChangeResult,
+    ActionFile,
+    ActionInfo,
+    ActionStartPreview,
+    ActionStartRequest,
+    CreateActionRequest,
+    InputKind,
+    InputSource,
+    SaveActionFileRequest,
+    SaveActionFileResult,
+)
