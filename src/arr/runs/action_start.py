@@ -740,7 +740,7 @@ def _scan_findings(root: int) -> list[dict[str, Any]] | None:
     if data is None:
         return None
     last: dict[str, Any] | None = None
-    for raw in data.decode("utf-8", errors="replace").splitlines():
+    for raw in data.decode("utf-8", errors="replace").split("\n"):  # as OrchestratorLog
         if '"secret_scan"' not in raw:
             continue
         try:
@@ -749,10 +749,11 @@ def _scan_findings(root: int) -> list[dict[str, Any]] | None:
             continue
         if isinstance(entry, dict) and entry.get("kind") == "secret_scan":
             last = entry
-    if last is None:
-        return None
-    found = last.get("findings")
-    return [f for f in found if isinstance(f, dict)] if isinstance(found, list) else []
+    report = last.get("data") if last is not None else None
+    found = report.get("findings") if isinstance(report, dict) else None
+    if not isinstance(found, list):
+        return None  # no entry, or one of another form: counts as not scanned, never as clean
+    return [f for f in found if isinstance(f, dict)]
 
 
 def _locked(

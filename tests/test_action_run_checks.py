@@ -158,9 +158,10 @@ async def source_run(api: Any, wf: Path) -> Path:
 
 
 def add_scan(run_dir: Path, *findings: dict[str, Any]) -> None:
-    entry = {"kind": "secret_scan", "clean": not findings, "findings": list(findings)}
-    with (run_dir / "orchestrator.jsonl").open("a", encoding="utf-8") as log:
-        log.write(json.dumps(entry) + "\n")
+    """A scan entry as arr writes it (`record_scan`), never by hand."""
+    from arr.runs.secret_scan import Finding, ScanReport, record_scan
+
+    record_scan(run_dir, ScanReport(files=1, findings=[Finding(**f) for f in findings]))
 
 
 async def test_a_finding_locks_the_parts_that_would_copy_it(wf: Path) -> None:
@@ -523,3 +524,102 @@ def test_a_real_race_against_links_and_fifos_never_leaks(wf: Path, tmp_path: Pat
     finally:
         stop.set()
         thread.join()
+
+
+# --- W4c-04.2 ------------------------------------------------------------------------------------
+
+
+async def test_the_real_scan_locks_the_parts_with_its_finding(wf: Path) -> None:
+    """End to end with the real scan: a profile's secret in the transcript and in the body of
+    the submission, `scan_run_dir` and `record_scan`; both parts are locked, a start with them
+    copies nothing, and the value stands in no answer."""
+    from arr.runs.secret_scan import record_scan, scan_run_dir
+
+    api = make_api(wf, {"solver": HAND_IN})
+    source = await source_run(api, wf)
+    transcript = source / "agents" / "solver" / "transcript.md"
+    transcript.write_text(transcript.read_text("utf-8") + f"\nKEY={SECRET}\n", "utf-8")
+    body = next((source / "output" / "submissions").glob("*/body.md"))
+    body.write_text(body.read_text("utf-8") + f"\n{SECRET}\n", "utf-8")
+    report = scan_run_dir(source, {"test-profil": SECRET})
+    assert report.findings
+    record_scan(source, report)
+    run_id = source.name
+    locked = [
+        *await api.list_input_sources("demo", InputKind.TRANSCRIPT, run_id),
+        *await api.list_input_sources("demo", InputKind.SUBMISSION, run_id),
+        *await api.list_input_sources("demo", InputKind.RUN, run_id),
+    ]
+    assert locked and not any(p.selectable for p in locked)
+    items = [
+        ActionInput(kind=InputKind.TRANSCRIPT, run_id=run_id, part="solver"),
+        ActionInput(kind=InputKind.SUBMISSION, run_id=run_id, part=locked[1].part),
+    ]
+    with pytest.raises(ApiException) as error:
+        await api.start_action_run(request(inputs=items))
+    assert [i.path for i in error.value.error.issues] == ["inputs[0]", "inputs[1]"]
+    for answer in [error.value.error.model_dump_json(), *(p.model_dump_json() for p in locked)]:
+        assert SECRET not in answer
+    assert [r for r in (wf / "runs").iterdir() if r.name != run_id] == []
+    await api.close()
+
+
+async def test_a_scan_entry_of_another_form_counts_as_no_scan(wf: Path) -> None:
+    from arr.runs.orchestrator import OrchestratorLog
+
+    api = make_api(wf, {"solver": HAND_IN})
+    source = await source_run(api, wf)
+    log = source / "orchestrator.jsonl"
+    lines = [x for x in log.read_text("utf-8").split("\n") if x and '"secret_scan"' not in x]
+    log.write_text("\n".join(lines) + "\n", "utf-8")
+    OrchestratorLog(source).write("secret_scan", findings="keine Liste")
+    parts = await api.list_input_sources("demo", InputKind.SUBMISSION, source.name)
+    assert parts and not any(p.selectable for p in parts)
+    assert "arr runs scan" in str(parts[0].reason)
+    await api.close()
+
+
+async def test_a_finding_next_to_a_part_does_not_lock_it(wf: Path) -> None:
+    api = make_api(wf, {"solver": HAND_IN})
+    source = await source_run(api, wf)
+    sub_dir = next((source / "output" / "submissions").iterdir()).name
+    add_scan(
+        source,
+        {"file": "agents/solver/transcript.md.alt", "line": 1, "kind": "muster"},
+        {"file": f"output/submissions/{sub_dir}x/body.md", "line": 1, "kind": "muster"},
+    )
+    for kind in (InputKind.TRANSCRIPT, InputKind.SUBMISSION):
+        assert all(p.selectable for p in await api.list_input_sources("demo", kind, source.name))
+    await api.close()
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"kind": "file", "path": "a/" * 2100},
+        {"kind": "run", "run_id": "x" * 200},
+        {"kind": "transcript", "run_id": "x", "part": "p" * 200},
+    ],
+)
+async def test_too_long_fields_of_an_input_are_a_problem_not_a_crash(
+    wf: Path, item: dict[str, Any]
+) -> None:
+    api = make_api(wf, {"solver": HAND_IN})
+    req = request(inputs=[ActionInput.model_validate(item)])
+    preview = await api.preview_action_start(req)
+    assert [i.path for i in preview.issues] == ["inputs[0]"]
+    assert "zu langen" in preview.issues[0].message
+    with pytest.raises(ApiException) as error:
+        await api.start_action_run(req)
+    assert error.value.error.issues == preview.issues
+    await api.close()
+
+
+async def test_the_size_of_the_assignment_counts_bytes(wf: Path) -> None:
+    """Under the limit in characters, over it in UTF-8 bytes (two bytes per „ä“)."""
+    text = ACTION.replace("Prüfe den Beweis", "Prüfe den Beweis " + "ä" * 40_000)
+    (wf / "actions" / "pruefen.md").write_text(text, "utf-8")
+    api = make_api(wf, {"solver": HAND_IN})
+    preview = await api.preview_action_start(request())
+    assert [i.path for i in preview.issues] == ["action"]
+    await api.close()

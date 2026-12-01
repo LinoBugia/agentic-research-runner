@@ -578,7 +578,15 @@ class _StartArea:
             except ArrError as exc:
                 issue("project", exc.message)
             else:
-                sources = [ActionSource.model_validate(source_of(i)) for i in request.inputs]
+                sources, bad = _sources_of(request.inputs)
+                for index in bad:
+                    issue(
+                        f"inputs[{index}]",
+                        "Die Eingabe hat einen zu langen Pfad oder Namen. Entferne sie und wähl "
+                        "sie neu.",
+                    )
+                if bad:
+                    return ActionStartPreview(issues=issues), None
                 records, problems = scan_inputs(
                     self.workfolder, request.project, folder, sources, excluded
                 )
@@ -655,6 +663,17 @@ class _StartArea:
             first = preview.issues[0].message if preview.issues else "Der Start ist nicht möglich."
             raise ApiException.of(ErrorCode.CONFIG_INVALID, first, issues=preview.issues)
         return await self.runs.start_planned(launch, workfolder)
+
+
+def _sources_of(items: list[ActionInput]) -> tuple[list[ActionSource], list[int]]:
+    """The addresses of the chosen inputs, and the indexes the model refuses (too long)."""
+    sources, bad = [], []
+    for index, item in enumerate(items):
+        try:
+            sources.append(ActionSource.model_validate(source_of(item)))
+        except ValueError:  # pydantic's ValidationError
+            bad.append(index)
+    return sources, bad
 
 
 def _check_size(
