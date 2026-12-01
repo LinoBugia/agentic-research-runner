@@ -2,8 +2,6 @@
 creating and saving in `MockApi`, input sources, the start preview, every data set, and the
 placeholders of the real service. See research-docs/11 §3, §4 and Auftrag W4c-01 §6."""
 
-from pathlib import Path
-
 import pytest
 
 from arr.service.api_client import ApiClient
@@ -91,7 +89,6 @@ def test_a_good_file_is_valid_with_all_fields() -> None:
         (lambda t: t.replace("[file, submission]", "file"), 5, "muss eine Liste"),
         (lambda t: t.replace("[file, submission]", "[datei]"), 5, "Meintest du „file“?"),
         (lambda t: t.replace("[file, submission]", "[file, file]"), 5, "zweimal"),
-        (lambda t: t.replace("[sympy-check]", "[sympy-chek]"), 6, "Meintest du „sympy-check“?"),
         (lambda t: t.replace("[sympy-check]", "[proof-review]"), 6, "kein Werkzeug-Skill"),
         (lambda t: t.replace("[sympy-check]", "sympy-check"), 6, "Liste von Namen"),
         (lambda t: t.replace("turns: 1", "turns: 0"), 7, "von 1 bis 20"),
@@ -125,8 +122,20 @@ def test_head_limits_size_and_depth() -> None:
     bomb = ["a0: &a0 [x, x, x, x, x, x, x, x, x]"]
     bomb += [f"a{i}: &a{i} [{', '.join([f'*a{i - 1}'] * 9)}]" for i in range(1, 7)]
     text = "---\n" + "\n".join(bomb) + "\n---\nAuftrag\n"
-    info = check(text)
-    assert not info.valid and "zu tief verschachtelt" in info.issues[0].message
+    info = check(text)  # since the real reader: refused before parsing, as an anchor
+    assert not info.valid and "YAML-Anker oder Verweis" in info.issues[0].message
+    deep = GOOD.replace("turns: 1", "turns: 1\nx: " + "[" * 50 + "]" * 50)
+    assert "zu tief verschachtelt" in check(deep).issues[0].message
+
+
+def test_a_missing_tool_skill_is_a_hint_not_an_error() -> None:
+    """Entscheidung 14 (B12): the file is fine, the skill is not; the start leaves it out."""
+    info = check(GOOD.replace("[sympy-check]", "[sympy-chek]"))
+    assert info.valid
+    [issue] = info.issues
+    assert issue.line == 6 and issue.severity.value == "warning"
+    assert "Meintest du „sympy-check“?" in issue.message
+    assert "ein Start lässt ihn bis dahin weg" in issue.message
 
 
 def test_defaults_inputs_and_skills_may_be_empty_or_missing() -> None:
@@ -460,21 +469,13 @@ async def test_the_preview_never_starts_a_run(monkeypatch: pytest.MonkeyPatch) -
 # --- real service (A13) -------------------------------------------------------------------------
 
 
-async def test_the_real_service_answers_not_allowed_for_every_action_method(tmp_path: Path) -> None:
+async def test_the_real_service_locks_only_the_start_methods() -> None:
     from arr.service.real_api import ACTIONS_NOT_HERE, RealApi
 
-    api = RealApi.__new__(RealApi)  # the placeholders need no workfolder
+    api = RealApi.__new__(RealApi)  # the locked methods need no workfolder
     assert isinstance(api, ApiClient)
-    calls = [
-        api.list_actions(),
-        api.get_action("x"),
-        api.get_action_file("x"),
-        api.save_action_file("x", SaveActionFileRequest(content="")),
-        api.create_action(CreateActionRequest(name="x")),
-        api.list_input_sources("p", InputKind.FILE),
-        api.preview_action_start(request()),
-    ]
-    for call in calls:
+    assert ACTIONS_NOT_HERE == "Der Start von Actions folgt im nächsten Schritt."
+    for call in [api.list_input_sources("p", InputKind.FILE), api.preview_action_start(request())]:
         with pytest.raises(ApiException) as error:
             await call
         assert error.value.error.code is ErrorCode.NOT_ALLOWED

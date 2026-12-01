@@ -8291,6 +8291,10 @@ class MockApi:
         """What a start would do; never calls `start_run`."""
         return mock_actions.preview_action_start(self, request)
 
+    async def install_start_actions(self) -> "StartActionsResult":
+        """The start actions of the package in memory; never replaces an action."""
+        return mock_actions.install_start_actions(self)
+
 
 # --------------------------------------------------------------------------------------------
 # Forced page states for reviews and the UX acceptance test (W1-08, docs/08 §5 „Zustände“)
@@ -8615,4 +8619,5 @@ from arr.service.api_models import (  # noqa: E402
     InputSource,
     SaveActionFileRequest,
     SaveActionFileResult,
+    StartActionsResult,
 )

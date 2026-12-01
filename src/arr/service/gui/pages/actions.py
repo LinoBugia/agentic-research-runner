@@ -1,15 +1,16 @@
-"""Actions: the library of actions, their file and the mask „Action starten“ (prototype,
-research-docs/11 §3.1, §3.5; Auftrag W4c-01 §6.4).
+"""Actions: the library of actions in `actions/` of the workfolder, their file and the mask
+„Action starten“ (research-docs/11 §3.1, §3.5).
 
 Left the list (name, description, format of the submission and the input kinds as small tags,
 „⚠ n“ for errors) with „＋ Neue Action“; right the chosen action with two tabs: „Übersicht“
 (description, submission, input kinds, skills, turns, the task set as Markdown) and „Datei“
 (the whole file in one text field, `ActionEditor`). „Action starten“ opens the start mask over
-the page (`ActionStartMask`); it is locked for an invalid action, with the reason.
+the page (`ActionStartMask`); it is locked for an invalid action, with the reason. The empty
+state offers „Start-Actions anlegen“. On a service that cannot start actions yet (it locks
+`preview_action_start`, one probe while the page builds) the button is locked with that
+reason; with sample data the mask opens.
 
-Deep links: `/actions/<name>`, `?tab=datei` (with `&zeile=n`), `?start=1`. Only the mock has
-actions in this state; the real service answers `not_allowed`, and the page shows a calm hint
-instead of an error.
+Deep links: `/actions/<name>`, `?tab=datei` (with `&zeile=n`), `?start=1`.
 """
 
 from nicegui import ui
@@ -17,9 +18,11 @@ from nicegui import ui
 from arr.service.api_client import ApiClient
 from arr.service.api_models import (
     ActionInfo,
+    ActionStartRequest,
     ApiException,
     CreateActionRequest,
     ErrorCode,
+    Severity,
 )
 from arr.service.gui.app import STATIC_DIR, STATIC_URL, get_api
 from arr.service.gui.components.action_editor import ActionEditor
@@ -29,11 +32,13 @@ from arr.service.gui.components.action_start import (
     start_defaults,
     submission_text,
 )
+from arr.service.gui.components.action_words import KIND_WORD
 from arr.service.gui.components.badge import badge_html
-from arr.service.gui.components.banner import banner_html, empty_state_html
+from arr.service.gui.components.banner import empty_state_html
 from arr.service.gui.components.base import button, esc, icon, markdown_html, query_int, raw
 from arr.service.gui.components.form import Field
 from arr.service.gui.components.form_dialog import FormDialog
+from arr.service.gui.components.overlay import use_actions_css
 from arr.service.gui.components.page_state import (
     clean_href,
     load_into,
@@ -44,26 +49,29 @@ from arr.service.gui.components.page_state import (
 from arr.service.gui.components.skill_editor import install_editor_js
 from arr.service.gui.layout import Frame
 from arr.service.gui.texts import Status
-from arr.service.mock_actions import KIND_WORD
 
 TABS = [("uebersicht", "Übersicht"), ("datei", "Datei")]
 CHECKED = Status("st-ok", "check", "geprüft")
-NOT_HERE_TITLE = "Actions gibt es in diesem Stand nur mit Beispieldaten (arr gui --mock)."
-NOT_HERE_TEXT = " Der Ordner für Actions folgt im nächsten Schritt."
+START_LATER = "Der Start folgt im nächsten Schritt."
+MAX_SHOWN = 500
+
+
+def error_count(action: ActionInfo) -> int:
+    """Problems that make the action unusable (hints about skills do not)."""
+    return sum(1 for issue in action.issues if issue.severity is not Severity.WARNING)
+
+
 UNSAVED = (
     "Du hast ungespeicherte Änderungen an {path}. Speichere oder verwirf sie zuerst, dann geht "
     "es hier weiter."
 )
 
 
-class _NotHere:
-    """The real service has no actions yet (`not_allowed`)."""
-
-
 def action_item_html(action: ActionInfo, selected: bool) -> str:
     """One entry of the list: name, description in one line, format and input kinds, „⚠ n“."""
+    errors = error_count(action)
     flag = (
-        f'<span class="badge st-warn">{icon("warning", small=True)}{len(action.issues)}</span>'
+        f'<span class="badge st-warn">{icon("warning", small=True)}{errors}</span>'
         if not action.valid
         else ""
     )
@@ -103,6 +111,8 @@ class ActionsPage:
         self.zeile = zeile
         self.editor: ActionEditor | None = None
         self.action: ActionInfo | None = None
+        self.start_locked: str | None = None
+        """Why „Action starten“ is locked on this service (None: the mask opens)."""
 
     async def build(self) -> None:
         with self.frame.content:
@@ -124,44 +134,63 @@ class ActionsPage:
             skeleton=skeleton_html(6, shape="rows", reason="Die Actions werden geprüft …"),
         )
 
-    async def _actions(self) -> list[ActionInfo] | _NotHere:
+    async def _actions(self) -> list[ActionInfo]:
+        actions = await self.api.list_actions()
+        self.start_locked = await self._probe_start(actions)
+        return actions
+
+    async def _probe_start(self, actions: list[ActionInfo]) -> str | None:
+        """One probe while the page builds: a service that locks `preview_action_start` cannot
+        start actions yet (W4c-05 lifts it). The mock answers with a preview."""
+        if not actions:
+            return None
         try:
-            return await self.api.list_actions()
+            await self.api.preview_action_start(
+                ActionStartRequest(action=actions[0].name, project="")
+            )
         except ApiException as exc:
             if exc.error.code is ErrorCode.NOT_ALLOWED:
-                return _NotHere()
-            raise
+                return START_LATER
+        return None
 
     def _href(self) -> str:
         return f"/actions/{self.name}" if self.name else "/actions"
 
     # -- rendering ---------------------------------------------------------------------------
 
-    async def _render(self, actions: list[ActionInfo] | _NotHere) -> None:
-        if isinstance(actions, _NotHere):
-            raw('<div class="page-head"><h1 tabindex="-1">Actions</h1></div>')
-            raw(banner_html("info", NOT_HERE_TITLE, NOT_HERE_TEXT)).mark("actions-not-here")
-            return
+    async def _render(self, actions: list[ActionInfo]) -> None:
         if not actions:
             raw('<div class="page-head"><h1 tabindex="-1">Actions</h1></div>')
             raw(
                 empty_state_html(
                     "bolt",
                     "Noch keine Actions",
-                    "Eine Action ist eine Datei mit Auftrag, Abgabe und Eingabe-Arten. Leg die "
-                    "erste an; danach startest du sie hier.",
+                    "Eine Action ist eine Datei mit Auftrag, Abgabe und Eingabe-Arten im Ordner "
+                    "actions des Workfolders. Leg die Start-Actions mit einem Klick an oder eine "
+                    "eigene.",
                 )
             )
             with (
                 ui.element("div").classes("btn-row").style("justify-content:center;margin-top:12px")
             ):
-                button("＋ Neue Action", self._new_dialog, classes="btn primary").mark("new-action")
+                button(
+                    "Start-Actions anlegen", self._create_start_actions, classes="btn primary"
+                ).mark("start-actions")
+                button("＋ Neue Action", self._new_dialog, classes="btn").mark("new-action")
             return
+        more = len(actions) > MAX_SHOWN
+        actions = actions[:MAX_SHOWN]
         names = [a.name for a in actions]
         selected = self.name if self.name in names else names[0]
         with ui.element("div").classes("split act-split"):
             with ui.element("nav").classes("subnav").props('aria-label="Actions"'):
                 button("＋ Neue Action", self._new_dialog, classes="btn sk-new").mark("new-action")
+                if more:
+                    raw(
+                        f'<p class="small muted" role="status" data-mark="actions-more">Gezeigt '
+                        f"werden die ersten {MAX_SHOWN} Actions. Weitere liegen im Ordner "
+                        "actions; räum ihn auf, damit alle erscheinen.</p>"
+                    )
                 self.list_box = raw("", tag="div", classes="list").mark("action-list")
             self.detail = ui.element("div")
         self._render_list(actions, selected)
@@ -216,11 +245,17 @@ class ActionsPage:
             self._render_overview(action)
 
     def _render_head(self, action: ActionInfo) -> None:
-        status = (
-            badge_html(Status("st-warn", "warning", f"{len(action.issues)} Fehler"))
-            if not action.valid
-            else badge_html(CHECKED)
-        )
+        errors = [i for i in action.issues if i.severity is not Severity.WARNING]
+        hints = [i for i in action.issues if i.severity is Severity.WARNING]
+        if not action.valid:
+            status = badge_html(Status("st-warn", "warning", f"{len(errors)} Fehler"))
+        elif hints:
+            word = "Hinweis" if len(hints) == 1 else "Hinweise"
+            status = badge_html(CHECKED) + badge_html(
+                Status("st-neutral", "info", f"{len(hints)} {word}")
+            )
+        else:
+            status = badge_html(CHECKED)
         self.head.clear()
         with self.head:
             with ui.element("div").classes("page-head").style("margin-bottom:8px"):
@@ -231,22 +266,34 @@ class ActionsPage:
                     classes="row",
                 )
                 with ui.element("div").classes("actions"):
-                    if action.valid:
+                    if action.valid and self.start_locked is None:
                         button("Action starten", self._open_start, classes="btn primary").mark(
                             "start-action"
                         ).props('id="start-action"')
                     else:
+                        why = "action-blocked" if not action.valid else "start-later"
+                        title = (
+                            "Behebe zuerst die Fehler in der Datei."
+                            if not action.valid
+                            else self.start_locked or ""
+                        )
                         button(
                             "Action starten",
                             classes="btn primary",
                             disabled=True,
-                            title="Behebe zuerst die Fehler in der Datei.",
-                        ).mark("start-action").props('aria-describedby="action-blocked"')
+                            title=title,
+                        ).mark("start-action").props(f'aria-describedby="{why}"')
             raw(f'<p class="muted">{esc(action.description)}</p>')
+            if action.valid and self.start_locked is not None:
+                raw(
+                    f'<p class="small muted" id="start-later" data-mark="start-later">'
+                    f"{icon('lock', small=True)} {esc(self.start_locked)} Bis dahin kannst du "
+                    "die Action hier ansehen, bearbeiten und neu anlegen.</p>"
+                )
             if not action.valid:
-                first = action.issues[0]
+                first = errors[0] if errors else action.issues[0]
                 where = f"Zeile {first.line}: " if first.line else ""
-                more = f" (und {len(action.issues) - 1} weitere)" if len(action.issues) > 1 else ""
+                more = f" (und {len(errors) - 1} weitere)" if len(errors) > 1 else ""
                 href = f"/actions/{esc(action.name)}?tab=datei" + (
                     f"&zeile={first.line}" if first.line else ""
                 )
@@ -321,7 +368,17 @@ class ActionsPage:
             tab = "?tab=datei" if self.tab == "datei" else ""
             ui.navigate.history.replace(f"/actions/{self.action.name}{tab}")
 
-    # -- new action --------------------------------------------------------------------------
+    # -- new action and the start actions ----------------------------------------------------
+
+    async def _create_start_actions(self) -> None:
+        """Create the missing start actions; an action with the same name stays as it is."""
+        try:
+            result = await self.api.install_start_actions()
+        except ApiException as exc:
+            self.frame.toast(exc.error.message, error=True)
+            return
+        self.frame.toast(result.message)
+        await self._load()
 
     def _new_dialog(self) -> None:
         if self.editor is not None and self.editor.dirty:
@@ -368,12 +425,10 @@ def register() -> None:
     async def show(name: str, tab: str, zustand: str, start: str, zeile: str) -> None:
         api = state_api(get_api(), zustand)
         use_screen_assets()
+        use_actions_css()
         install_editor_js()
         version = int(max(p.stat().st_mtime for p in STATIC_DIR.iterdir()))
-        ui.add_head_html(
-            f'<link rel="stylesheet" href="{STATIC_URL}/actions.css?v={version}">'
-            f'<script src="{STATIC_URL}/actions.js?v={version}" defer></script>'
-        )
+        ui.add_head_html(f'<script src="{STATIC_URL}/actions.js?v={version}" defer></script>')
         frame = Frame(
             api,
             active="actions",

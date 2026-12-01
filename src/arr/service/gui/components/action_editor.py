@@ -170,7 +170,11 @@ class ActionEditor:
         self._js(f"arr.skillEditor.saved({json.dumps(self.dom_id)}, {json.dumps(content)})")
         action = result.action
         clock = time.strftime("%H:%M", time.localtime(self.api.now()))
-        if action.valid:
+        hints = sum(1 for i in action.issues if i.severity is Severity.WARNING)
+        if action.valid and hints:
+            word = "1 Hinweis" if hints == 1 else f"{hints} Hinweise"
+            text, css = f"Gespeichert um {clock}. Prüfung: keine Fehler, {word}.", "ok-text"
+        elif action.valid:
             text, css = f"Gespeichert um {clock}. Prüfung: keine Fehler.", "ok-text"
         else:
             n = sum(1 for i in action.issues if i.severity is not Severity.WARNING)
@@ -190,11 +194,19 @@ class ActionEditor:
         self.checks.clear()
         if not action.issues:
             return
+        errors = sum(1 for i in action.issues if i.severity is not Severity.WARNING)
+        hints = len(action.issues) - errors
+        parts = [f"{errors} Fehler"] if errors else []
+        if hints:
+            parts.append("1 Hinweis" if hints == 1 else f"{hints} Hinweise")
         with self.checks:
-            raw(f"<h3>Prüfung · {len(action.issues)} Fehler</h3>")
+            raw(f"<h3>Prüfung · {', '.join(parts)}</h3>")
             for issue in action.issues:
                 with ui.element("div").classes("check"):
-                    raw('<span class="st bad" aria-hidden="true">✕</span>', tag="span")
+                    if issue.severity is Severity.WARNING:  # a skill: the start leaves it out
+                        raw('<span class="st warn" aria-hidden="true">!</span>', tag="span")
+                    else:
+                        raw('<span class="st bad" aria-hidden="true">✕</span>', tag="span")
                     with ui.element("span").classes("txt"):
                         if issue.line:
                             line = issue.line

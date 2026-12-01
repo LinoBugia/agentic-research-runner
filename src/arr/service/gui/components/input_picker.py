@@ -22,9 +22,10 @@ from nicegui import ui
 from arr.service.api_client import ApiClient
 from arr.service.api_models import ActionInfo, ActionInput, ApiException, InputKind, InputSource
 from arr.service.gui import format as fmt
+from arr.service.gui.components.action_words import KIND_WORD
 from arr.service.gui.components.base import button, esc, raw, set_disabled
 from arr.service.gui.components.form import checkbox
-from arr.service.mock_actions import KIND_WORD
+from arr.service.gui.components.overlay import use_actions_css
 
 KIND_PLURAL = {
     InputKind.FILE: "Dateien",
@@ -86,6 +87,7 @@ class InputPicker:
     def __init__(self, api: ApiClient, on_add: AddHandler) -> None:
         self.api = api
         self.on_add = on_add
+        use_actions_css()
         self.id = f"input-picker-{next(_ids)}"
         self.heading_id = f"{self.id}-h"
         self.action: ActionInfo | None = None

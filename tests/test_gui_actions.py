@@ -13,7 +13,6 @@ from nicegui.element import Element
 from nicegui.testing.user import User
 from nicegui.testing.user_interaction import UserInteraction
 from test_gui import gui_user
-from test_gui_real import real_user, wf  # noqa: F401 - fixture of the real service
 
 from arr.models import Decider, Effort, Provider
 from arr.service.api_models import (
@@ -449,23 +448,6 @@ async def test_hostile_names_reach_the_mask_and_the_preview_only_escaped(api: Mo
         assert "inputs/01-file-img-src-x-onerror-alert-1-31m-alt.md/" in html
 
 
-# --- A13: the real service --------------------------------------------------------------------
-
-
-async def test_the_real_service_shows_a_calm_hint(wf: Any) -> None:  # noqa: F811
-    async with real_user(wf) as (user, _api):
-        await user.open("/actions")
-        html = await see(user, "Actions gibt es in diesem Stand nur mit Beispieldaten")
-        assert "Der Ordner für Actions folgt im nächsten Schritt." in html
-        assert '<div class="banner info" role="status">' in html
-        assert 'class="banner err" role="alert"' not in html  # only the connection banner
-        assert 'data-state="fehler"' not in html
-        assert "Traceback" not in html
-        await user.open("/actions/pruefen?start=1")
-        html = await see(user, "Actions gibt es in diesem Stand nur mit Beispieldaten")
-        assert "Traceback" not in html
-
-
 # --- Nacharbeit W4c-01.1: escaping exactly once, hostile names, linked boxes, invalid skills ---
 
 
@@ -681,3 +663,53 @@ async def test_an_invalid_skill_is_visible_but_locked(api: MockApi) -> None:
         assert "disabled" in box.props and box.props.get("aria-describedby")
         assert "disabled" not in ok.props
         assert 'href="/skills/latex-writeup"' in html
+
+
+async def test_a_broken_skill_of_the_action_does_not_block_the_start(api: MockApi) -> None:
+    """Entscheidung 14 (B12): the action names `latex-writeup` (broken in the mock). The check
+    names it with line and sentence, the mask shows it unchecked and locked with the way out,
+    and the start (preview) works without it."""
+    file = await api.get_action_file("pruefen")
+    text = file.content.replace("[sympy-check]", "[sympy-check, latex-writeup]")
+    saved = await api.save_action_file(
+        "pruefen", SaveActionFileRequest(content=text, version=file.version)
+    )
+    assert saved.action.valid
+    [hint] = saved.action.issues
+    assert hint.line == 6 and "„latex-writeup“ ist ungültig" in hint.message
+    async with gui_user(api) as user:
+        await user.open("/actions/pruefen?start=1")
+        html = await see(user, "„latex-writeup“ fehlt oder ist ungültig")
+        assert "Repariere ihn unter" in html and "nimm ihn aus der Action" in html
+        with user.client:
+            [box] = [
+                n
+                for n in _walk(user.client.layout)
+                if n.props.get("id") == "in-skill-latex-writeup"
+            ]
+        assert "disabled" in box.props and "checked" not in box.props
+        await see(user, "✓ Bereit.")
+        user.find(marker="action-start-go").click()
+        html = await see(user, "Vorschau: das würde gestartet")
+        start = html.index('data-mark="preview"')
+        preview = html[start : html.index("</section>", start)]
+        assert "Skills: sympy-check" in preview and "latex-writeup" not in preview
+
+
+async def test_the_list_counts_only_errors_not_hints(api: MockApi) -> None:
+    """B6 of W4c-03: one error and one hint give „⚠ 1“."""
+    file = await api.get_action_file("pruefen")
+    text = file.content.replace("[sympy-check]", "[sympy-check, latex-writeup]").replace(
+        "turns: 1", "turns: 0"
+    )
+    saved = await api.save_action_file(
+        "pruefen", SaveActionFileRequest(content=text, version=file.version)
+    )
+    assert len(saved.action.issues) == 2 and not saved.action.valid
+    async with gui_user(api) as user:
+        await user.open("/actions/pruefen")
+        html = await see(user, 'aria-label="pruefen, ungültig"')
+        start = html.index('aria-label="pruefen, ungültig"')
+        item = html[start : html.index("</a>", start)]
+        assert "warning</span>1</span>" in item
+        assert "1 Fehler" in html
