@@ -68,7 +68,7 @@ async def test_each_kind_is_copied_with_its_index_and_again_in_a_fresh_folder(wf
     [phase] = await api.list_input_sources("demo", InputKind.PHASE, solo)
     channels = await api.list_input_sources("demo", InputKind.CHANNEL, chat)
     [transcript] = await api.list_input_sources("demo", InputKind.TRANSCRIPT, solo)
-    assert [c.part for c in channels] == ["main"]
+    assert "main" in [c.part for c in channels]
     inputs = [
         ActionInput(kind=InputKind.FILE, path="notes.md"),
         ActionInput(kind=InputKind.FOLDER, path="daten"),
@@ -359,7 +359,8 @@ async def test_hostile_names_of_agents_stay_data(wf: Path) -> None:
     for s in subs:
         for text in (s.label, s.detail or ""):
             assert "\x1b" not in text and "‮" not in text and len(text) <= 300
-    assert await api.list_input_sources("demo", InputKind.CHANNEL, first.run_id) == []
+    channels = await api.list_input_sources("demo", InputKind.CHANNEL, first.run_id)
+    assert [c.part for c in channels] == ["user.solver"]  # the private one, not „ev\x07il“
     assert [
         t.part for t in await api.list_input_sources("demo", InputKind.TRANSCRIPT, first.run_id)
     ] == ["solver"]

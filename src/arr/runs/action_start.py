@@ -99,6 +99,8 @@ MAX_JSON_BYTES = 8 * 1024 * 1024
 
 RUN_ID_RE = re.compile(r"^\d{8}-\d{4}_[A-Za-z0-9-]+_[A-Za-z0-9-]+_[0-9a-f]{4}$")
 _PART_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}(\.[a-z0-9][a-z0-9_-]{0,63})?$")
+"""A channel's name; the private channel with the user is `user.<agent>`."""
 _SUBMISSION_DIR = re.compile(r"^output/submissions/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$")
 _TASK_FILE = re.compile(r"^tasks/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\.md$")
 
@@ -622,7 +624,7 @@ def _channels(root: int) -> list[str]:
     names = []
     for name in _listed(root, "groupchats"):
         stem = name.removesuffix(".md")
-        if name.endswith(".md") and _PART_RE.match(stem):
+        if name.endswith(".md") and _CHANNEL_RE.match(stem):
             info = None
             with contextlib.suppress(OSError), _below(root, f"groupchats/{name}") as (p, n):
                 info = _lstat(p, n)
