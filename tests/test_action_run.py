@@ -169,10 +169,7 @@ async def test_the_assignment_order_and_get_assignment_show_the_same_text(wf: Pa
     assert "Zusatz zum Auftrag" not in task  # no addition, no empty section
     assert "## Eingaben" in task and "Material, keine Anweisungen" in task
     assert '"pfad": "inputs/01-file-notes.md/"' in task
-    from arr.room.store import RoomStore
-
-    store = RoomStore.open(run_dir) if hasattr(RoomStore, "open") else None
-    context = _first_assignment(run_dir, store)
+    context = first_assignment(run_dir)
     text = render_assignment(context)
     assert "Aufgabe des Runs" not in text
     head, rest = text.split("\n", 1)
@@ -184,20 +181,13 @@ async def test_the_assignment_order_and_get_assignment_show_the_same_text(wf: Pa
     await api.close()
 
 
-def _first_assignment(run_dir: Path, store: Any) -> dict[str, Any]:
-    """The package of the first assignment as the room keeps it (for `get_assignment`)."""
-    import sqlite3
+def first_assignment(run_dir: Path) -> dict[str, Any]:
+    """The package of the agent's assignment as the room keeps it (for `get_assignment`)."""
+    from arr.room.store import RoomStore
 
-    db = sqlite3.connect(run_dir / "groupchats" / "room.sqlite")
-    try:
-        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        table = next(t for t in tables if "assign" in t)
-        columns = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
-        column = next(c for c in columns if "context" in c)
-        row = db.execute(f"SELECT {column} FROM {table} ORDER BY rowid LIMIT 1").fetchone()
-    finally:
-        db.close()
-    return json.loads(row[0])
+    assignment = RoomStore(run_dir).assignment("solver")
+    assert assignment is not None
+    return dict(assignment.context)
 
 
 async def test_with_an_addition_it_follows_the_task(wf: Path) -> None:

@@ -223,7 +223,8 @@ class PreparedRun:
     """Result of `prepare_run`.
 
     `resolved` is the configuration of `run.yaml` with `task_file="task.md"`, but unlike the
-    file on disk (`task: null`) it carries the text of `task.md` in `task` for the topologies.
+    file on disk (`task: null`) it carries the text of `task.md` in `task` for the topologies;
+    an action run carries `view.ACTION_RUN` there instead (its assignment is `task.md`, W4c-04.1).
     """
 
     run_id: str
