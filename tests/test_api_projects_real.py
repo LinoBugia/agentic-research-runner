@@ -45,16 +45,6 @@ def skill(root: Path, name: str, audience: str | None = None) -> None:
     )
 
 
-@pytest.fixture(autouse=True)
-def no_real_program(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A9: the real starter is never called in these tests."""
-
-    def refuse(argv: Sequence[str]) -> None:
-        raise AssertionError(f"a test tried to start a program: {argv}")
-
-    monkeypatch.setattr(projects_module, "_start", refuse)
-
-
 @pytest.fixture
 def wf(tmp_path: Path, arr_home: Path) -> Path:
     arr_home.mkdir(parents=True, exist_ok=True)
@@ -359,7 +349,7 @@ async def test_open_uses_the_exact_argument_list_and_the_folder_of_arr(
     finder = await api.open_project_folder("demo")
     assert calls == [
         ["/usr/bin/open", "-a", "Visual Studio Code", folder],
-        ["/usr/bin/open", folder],
+        ["/usr/bin/open", "-R", folder],
     ]
     assert vscode.opened and finder.opened and os.path.isabs(vscode.path)
     for bad in ("a/b", "..", "../demo", "-demo", "demo\x07", "demo\n", "", "Demo", " demo"):

@@ -71,6 +71,10 @@ from arr.workfolder import (
 CLAUDE = "CLAUDE.md"
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 """Project names arr accepts here: no `/`, `..`, leading `-` or control characters."""
+NAME_HINT = (
+    "Den Ordnernamen „{name}“ nimmt arr nicht. Benenne den Ordner unter projects/ um: nur "
+    "Kleinbuchstaben, Ziffern, - und _, höchstens 64 Zeichen."
+)
 OPEN_TIMEOUT_S = 15.0
 
 Runner = Callable[[Sequence[str]], None]
@@ -104,7 +108,7 @@ class FolderOpener:
     """Opens a folder in the Finder or in VS Code. `run` is the starter (replace it in tests)."""
 
     APPS = {
-        "finder": ("im Finder", []),
+        "finder": ("im Finder", ["-R"]),  # show it in the Finder: never starts a program
         "vscode": ("in VS Code", ["-a", "Visual Studio Code"]),
     }
 
@@ -114,7 +118,9 @@ class FolderOpener:
 
     @staticmethod
     def argv(app: str, folder: Path) -> list[str]:
-        """The exact argument list: `/usr/bin/open [-a "Visual Studio Code"] <absolute path>`."""
+        """The exact argument list: `/usr/bin/open -R <path>` (Finder: shows the folder, so a
+        folder that is an app bundle is never started) or `/usr/bin/open -a "Visual Studio Code"
+        <path>`; the path is absolute."""
         return ["/usr/bin/open", *FolderOpener.APPS[app][1], str(folder)]
 
     async def open(self, app: str, folder: Path) -> OpenFolderResult:
@@ -225,6 +231,11 @@ def _write(folder: Path, name: str, data: bytes, version: str) -> None:
             )
         if version_of(current[0]) != version:
             raise _changed_outside(name)
+        if not os.access(CLAUDE, os.W_OK, dir_fd=dfd, follow_symlinks=False):
+            raise _invalid(
+                "Die CLAUDE.md ist schreibgeschützt, deshalb ändert arr sie nicht. Hebe den "
+                "Schreibschutz auf und versuche es erneut."
+            )
         fd = os.open(
             temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, current[1], dir_fd=dfd
         )
@@ -263,11 +274,7 @@ class ProjectsArea:
         """The project folder for `name`: a checked name, an existing directory below
         `projects/` of the workfolder. Never a path from the request."""
         if not isinstance(name, str) or not NAME.fullmatch(name):
-            raise _invalid(
-                "Diesen Projektnamen nimmt arr nicht: nur Kleinbuchstaben, Ziffern, Binde- und "
-                "Unterstriche, höchstens 64 Zeichen.",
-                "name",
-            )
+            raise _invalid(NAME_HINT.format(name=name), "name")
         folder = self.state.workfolder / "projects" / name
         if not folder.is_dir():
             raise not_found("Projekt", name)
@@ -351,6 +358,7 @@ class ProjectsArea:
             raise _invalid(
                 f"{exc.message} Erst dann lässt sich der Abschnitt ein- oder ausschalten."
             ) from None
+        data = _encode(text)  # too large or not text: refused before anything is written
         before = list(settings.context_blocks_off)
         after = [k for k in before if k != kind] + ([] if request.present else [kind])
         # 1. project.yaml, 2. CLAUDE.md; if 2 fails, 1 is put back
@@ -358,7 +366,7 @@ class ProjectsArea:
             self._write_off(folder, after)
         try:
             if text != ctx.content:
-                _write(folder, name, _encode(text), ctx.version)
+                _write(folder, name, data, ctx.version)
         except ApiException:
             if after != before:
                 with contextlib.suppress(ApiException):

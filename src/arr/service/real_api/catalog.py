@@ -83,6 +83,7 @@ from arr.service.real_api.rundir import open_items
 from arr.skills import (
     _FRONTMATTER_RE,
     GROUP_FILE,
+    MAX_SKILL_FILE_BYTES,
     SKILL_FILE,
     SkillAudience,
     SkillCatalog,
@@ -568,12 +569,17 @@ class CatalogArea:
         has_block = False
         claude_problem = None
         lone: ContextIssue | None = None
-        if claude.is_file():
+        too_large = claude.is_file() and claude.stat().st_size > MAX_SKILL_FILE_BYTES
+        if too_large:  # the same limit as the tab: no reading, no scan
+            claude_problem = (
+                f"Sie ist größer als {MAX_SKILL_FILE_BYTES // 1024} KB; arr prüft sie nicht. "
+                "Kürze sie im Editor deiner Wahl."
+            )
+        elif claude.is_file():
             try:
                 claude_text = claude.read_text("utf-8")
-                lone = next(
-                    (i for i in context_issues(claude_text) if i.kind == USER_AGENT_BLOCK), None
-                )
+                # every kind: a lone mark makes the project knowledge unusable for runs
+                lone = next(iter(context_issues(claude_text)), None)
                 has_block = block_has(claude_text, USER_AGENT_BLOCK)
             except UnicodeDecodeError:
                 claude_problem = "Sie ist nicht in UTF-8 gespeichert. Speichere sie im Editor so."

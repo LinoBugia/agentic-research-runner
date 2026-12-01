@@ -12,7 +12,9 @@ Contract (also for preparing runs):
   naming the line; it never guesses.
 - `insert_block`, `remove_block`, `has_block`, `block_changed`, `context_issues` work on one
   kind. `remove_block` takes out every block of that kind; both raise `ArrError` for a lone mark
-  of that kind.
+  of that kind, `remove_block` also for a block that crosses a block of another kind.
+- Where the user sees it first: every lone mark (any kind) is a failing check row of the
+  project with a link into the editor, and an issue in the CLAUDE.md tab.
 - Text outside the blocks stays character for character, up to blank lines at the seams. A text
   with Windows line ends (`\\r\\n` only) keeps them.
 
@@ -92,46 +94,45 @@ def _line(text: str, index: int) -> int:
 
 
 def _scan(text: str) -> tuple[list[_Span], list[ContextIssue]]:
-    """All complete blocks and all lone marks, of every kind, in order of the text."""
+    """All complete blocks and all lone marks, of every kind, in order of the text.
+
+    One pass; lines are counted on the way (linear also for many lone marks)."""
     spans: list[_Span] = []
     issues: list[ContextIssue] = []
-    open_at: dict[str, int] = {}
-    for match in _MARK.finditer(text):
-        closing, kind = match.group(1) == "/", match.group(2)
+    open_at: dict[str, tuple[int, int]] = {}  # kind -> (index, line) of the opening mark
+    line, pos = 1, 0
+
+    def missing_close(kind: str, at_line: int) -> ContextIssue:
         opening_mark, closing_mark = marks(kind)
+        return ContextIssue(
+            kind,
+            at_line,
+            f"In der CLAUDE.md fehlt „{closing_mark}“ zu „{opening_mark}“. Ergänze die "
+            "schließende Marke.",
+        )
+
+    for match in _MARK.finditer(text):
+        line += text.count("\n", pos, match.start())
+        pos = match.start()
+        closing, kind = match.group(1) == "/", match.group(2)
         if not closing:
             if kind in open_at:  # a second opening before the closing one
-                at = open_at[kind]
-                issues.append(
-                    ContextIssue(
-                        kind,
-                        _line(text, at),
-                        f"In der CLAUDE.md fehlt „{closing_mark}“ zu „{opening_mark}“. "
-                        "Ergänze die schließende Marke.",
-                    )
-                )
-            open_at[kind] = match.start()
+                issues.append(missing_close(kind, open_at[kind][1]))
+            open_at[kind] = (match.start(), line)
         elif kind in open_at:
-            spans.append(_Span(kind, open_at.pop(kind), match.end()))
+            spans.append(_Span(kind, open_at.pop(kind)[0], match.end()))
         else:
+            opening_mark, closing_mark = marks(kind)
             issues.append(
                 ContextIssue(
                     kind,
-                    _line(text, match.start()),
+                    line,
                     f"In der CLAUDE.md steht „{closing_mark}“ ohne öffnendes „{opening_mark}“. "
                     "Ergänze die fehlende Marke oder entferne die andere.",
                 )
             )
-    for kind, at in open_at.items():
-        opening_mark, closing_mark = marks(kind)
-        issues.append(
-            ContextIssue(
-                kind,
-                _line(text, at),
-                f"In der CLAUDE.md fehlt „{closing_mark}“ zu „{opening_mark}“. Ergänze die "
-                "schließende Marke.",
-            )
-        )
+    for kind, (_at, at_line) in open_at.items():
+        issues.append(missing_close(kind, at_line))
     issues.sort(key=lambda i: i.line)
     return spans, issues
 
@@ -202,6 +203,17 @@ def remove_block(text: str, kind: str) -> str:
     mine = [s for s in spans if s.kind == kind]
     if not mine:
         return text
+    for block in mine:  # crossing blocks would leave a lone mark of the other kind
+        for other in spans:
+            if other.kind != kind and (
+                block.start < other.start < block.end < other.end
+                or other.start < block.start < other.end < block.end
+            ):
+                raise ArrError(
+                    f"Zeile {_line(lf, block.start)}: Der Abschnitt „{marks(kind)[0]}“ "
+                    f"überschneidet sich mit „{marks(other.kind)[0]}“. Trenne die beiden Blöcke "
+                    "in der CLAUDE.md, dann lässt er sich schalten."
+                )
     return _back(_remove(lf, mine), crlf)
 
 

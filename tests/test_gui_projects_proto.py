@@ -313,3 +313,16 @@ async def test_editor_and_skill_list_work_alone() -> None:
         assert "<!-- arr:user-agent -->" in area_value(user)
         user.find(marker="pskill-roundtable").trigger("change", True)
         await see(user, "Gespeichert: Auswahl, 4 von 7 aktiv.")
+
+
+async def test_a_skill_name_with_quotes_and_a_line_break_is_a_plain_value() -> None:
+    api = MockApi()
+    odd = 'a"b\nc'
+    for i, skill in enumerate(api.state.skills):
+        if skill.name == "latex-writeup":
+            api.state.skills[i] = skill.model_copy(update={"name": odd})
+    second = names(api)[1]
+    async with gui_user(api) as user:
+        await user.open(f"/projekte/{second}?ansicht=skills")
+        await see(user, "Skills für Claude Code")
+        assert odd in checkbox_states(user, "skill")  # the props dict holds the name as it is

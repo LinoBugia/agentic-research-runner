@@ -55,6 +55,11 @@ NEW_FILES = "CLAUDE.md (mit arr-Block), AGENTS.md, .mcp.json, Skill-Links, proje
 NEW_FILES += "Ordner notes/, tex/, code/, results/"
 OK = Status("st-ok", "check", "eingerichtet")
 INCOMPLETE = Status("st-warn", "warning", "unvollständig")
+BAD_NAME = (
+    "Den Ordnernamen „{name}“ nimmt arr nicht, deshalb sind CLAUDE.md, Skills und das Öffnen "
+    "gesperrt. Benenne den Ordner unter projects/ um: nur Kleinbuchstaben, Ziffern, - und _, "
+    "höchstens 64 Zeichen."
+)
 VIEWS = {"claude-md": "CLAUDE.md", "skills": "Skills"}
 """Tabs of a project beside „Übersicht“ and „Runs“, `?ansicht=`."""
 
@@ -197,7 +202,9 @@ class ProjektePage:
         # without the folder only what arr keeps itself is readable: the runs (G4)
         missing = any(c.key == "folder" and not c.ok for c in project.checks)
         locked = "Der Ordner fehlt. Suche ihn zuerst mit „Ordner suchen“."
-        context = None if missing else await self._probe(project)
+        # a folder made by hand with a name arr does not take: the new parts are locked
+        bad_name = None if SLUG.match(project.name) else BAD_NAME.format(name=project.name)
+        context = None if missing or bad_name else await self._probe(project)
         with box, ui.element("div").classes("card"):
             with ui.element("div").classes("card-head"):
                 raw(
@@ -213,18 +220,18 @@ class ProjektePage:
                         classes="btn btn-sm",
                     )
                     finder.mark("open-finder")
-                    if missing:
+                    if missing or bad_name:
                         set_disabled(finder, True)
-                        finder.props(f'title="{esc(locked)}"')
+                        finder._props["title"] = locked if missing else bad_name
                     vscode = button(
                         "In VS Code öffnen",
                         lambda: self._open(project.name, "vscode"),
                         classes="btn btn-sm",
                     )
                     vscode.mark("open-vscode")
-                    if missing:
+                    if missing or bad_name:
                         set_disabled(vscode, True)
-                        vscode.props(f'title="{esc(locked)}"')
+                        vscode._props["title"] = locked if missing else bad_name
                     raw(
                         f'<button type="button" class="btn btn-sm" data-copy="{esc(project.path)}"'
                         f' aria-label="Pfad von {esc(project.name)} kopieren">Pfad kopieren'
@@ -247,6 +254,10 @@ class ProjektePage:
                         )
             view = self.view
             raw(self._tabs_html(project, view))
+            if bad_name:
+                raw(f'<p class="small warn-text" data-bad-name>{esc(bad_name)}</p>')
+                if view:
+                    return
             if view:
                 await self._render_view(project, view, context, missing)
                 return

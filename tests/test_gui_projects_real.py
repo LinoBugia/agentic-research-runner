@@ -1,7 +1,6 @@
 """The project page at the real service (`RealApi`, workfolder below `tmp_path`): CLAUDE.md tab,
 skills tab, the check row of a lone mark, opening folders with a replaced starter."""
 
-from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -12,19 +11,10 @@ from test_gui_screens import _walk, page_html, see
 from test_gui_setup import real_user
 
 from arr.project_context import BLOCKS, USER_AGENT_BLOCK
-from arr.service.real_api import projects as projects_module
 from arr.service.real_api.projects import FolderOpener
 from arr.workfolder import load_project_settings, setup_project
 
 OPEN = f"<!-- arr:{USER_AGENT_BLOCK} -->"
-
-
-@pytest.fixture(autouse=True)
-def no_real_program(monkeypatch: pytest.MonkeyPatch) -> None:
-    def refuse(argv: Sequence[str]) -> None:
-        raise AssertionError(f"a test tried to start a program: {argv}")
-
-    monkeypatch.setattr(projects_module, "_start", refuse)
 
 
 @pytest.fixture
@@ -149,10 +139,22 @@ async def test_open_buttons_use_the_service_with_a_replaced_starter(wf: Path) ->
         folder = str((wf / "projects" / "demo").absolute())
         assert calls == [
             ["/usr/bin/open", "-a", "Visual Studio Code", folder],
-            ["/usr/bin/open", folder],
+            ["/usr/bin/open", "-R", folder],
         ]
         assert "Im Finder geöffnet" in page_html(user) or len(calls) == 2
 
 
 def test_block_text_comes_from_the_template() -> None:
     assert BLOCKS[USER_AGENT_BLOCK].text.startswith(OPEN)
+
+
+async def test_a_folder_name_arr_does_not_take_locks_the_parts_with_a_sentence(wf: Path) -> None:
+    (wf / "projects" / "Zahlentheorie").mkdir()
+    async with real_user(wf) as (user, _api):
+        for url in ("/projekte/Zahlentheorie", "/projekte/Zahlentheorie?ansicht=claude-md"):
+            await user.open(url)
+            html = await see(user, "Den Ordnernamen „Zahlentheorie“ nimmt arr nicht")
+            assert "Benenne den Ordner unter projects/ um" in html and "ctx-panel" not in html
+            for marker in ("open-vscode", "open-finder"):
+                props = element_props(user, marker)
+                assert "disabled" in props and "Benenne" in str(props.get("title"))

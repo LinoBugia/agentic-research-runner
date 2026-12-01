@@ -550,8 +550,16 @@ def link_user_skills(
     Links that arr manages but are no longer wanted are removed, wrong ones are repaired. Real
     folders, files and links to other places are never touched.
     Returns the names of the links created or changed and of the entries left alone.
+    `ArrError` if `.claude` or `.claude/skills` is a link that leads out of the project.
     """
     target_dir = project_dir / ".claude" / "skills"
+    project_real = os.path.realpath(project_dir)
+    for folder in (project_dir / ".claude", target_dir):  # never write out of the project
+        if folder.is_symlink() and internal_link_target(folder, project_real) is None:
+            raise ArrError(
+                f"{folder} ist ein Verweis aus dem Projektordner hinaus; arr legt dort keine "
+                "Skill-Verweise an. Ersetze ihn durch einen echten Ordner im Projekt."
+            )
     skills_real = os.path.realpath(skills_dir)
     wanted = {s.name: s for s in skills}
     changed: list[str] = []
