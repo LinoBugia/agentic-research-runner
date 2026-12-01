@@ -1,6 +1,6 @@
-"""Project prototype on the sample data (W4c-02): CLAUDE.md with arr's blocks, skills per
-project, „In VS Code öffnen“. `MockApi` hands its calls to `ProjectsProto`; nothing here
-touches the disk or starts a program.
+"""Project prototype on the sample data (W4c-02, docs/11 §3.4, §3.5): CLAUDE.md with arr's
+blocks, skills per project, „In VS Code öffnen“. `MockApi` hands its calls to `ProjectsProto`;
+nothing here touches the disk or starts a program.
 
 The block kinds and text functions live in the core (`arr.project_context`, W4c-06); this module
 uses them, so the logic stands once. In the sample data a CLAUDE.md without the arr block counts

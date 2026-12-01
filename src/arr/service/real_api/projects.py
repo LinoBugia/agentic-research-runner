@@ -1,5 +1,5 @@
-"""Projects area of `RealApi` (W4c-06): the CLAUDE.md with arr's blocks, skills per project and
-opening the project folder in VS Code or the Finder.
+"""Projects area of `RealApi` (W4c-06, docs/11 §3.4, §3.5): the CLAUDE.md with arr's blocks,
+skills per project and opening the project folder in VS Code or the Finder.
 
 - **CLAUDE.md** is read and saved like a skill file: version = hash of the content, `conflict`
   when it changed outside, written atomically next to it, UTF-8 only, at most 256 KB, never
