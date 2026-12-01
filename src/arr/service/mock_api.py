@@ -7992,6 +7992,9 @@ class MockApi:
     async def setup_project(self, name: str) -> ProjectSetupResult:
         """Repair missing arr files (the mock fixes failed checks)."""
         project = await self.get_project(name)
+        refusal = self.state.projects_proto.setup_refusal(project, self.state.projects)
+        if refusal is not None:  # W4c-02: a lone mark, as the service refuses it
+            raise ApiException.of(ErrorCode.INVALID, refusal)
         missing = [c.message.removesuffix(" fehlt") for c in project.checks if not c.ok]
         fixed = project.model_copy(
             update={
@@ -8003,7 +8006,9 @@ class MockApi:
         )
         self.state.projects = [fixed if p.name == name else p for p in self.state.projects]
         message = f"„{name}“ repariert." if missing else f"„{name}“ ist vollständig eingerichtet."
-        return ProjectSetupResult(project=fixed, created=missing, message=message)
+        return ProjectSetupResult(
+            project=await self.get_project(name), created=missing, message=message
+        )
 
     # --- project prototype (W4c-02): `mock_projects.py` holds data and logic -----------------
 

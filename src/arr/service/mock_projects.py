@@ -71,8 +71,8 @@ BLOCK_KINDS: list[BlockKind] = [
         title="Arbeiten mit arr",
         description="Hinweise für Claude Code: wie es Runs anlegt, auf deine Freigabe wartet "
         "und Ergebnisse liest.",
-        off_hint="Aus: Claude Code kennt in diesem Projekt die Hinweise zu arr nicht. "
-        "„Reparieren“ fügt den Block nicht wieder ein, die Einrichtung bleibt vollständig.",
+        off_hint="Aus: Claude Code kennt in diesem Projekt die Hinweise zu arr nicht. Das zählt "
+        "nicht als unvollständig, und „Reparieren“ fügt den Block nicht wieder ein.",
         text=_template_block(USER_AGENT_BLOCK),
     ),
 ]
@@ -117,10 +117,14 @@ def insert_block(text: str, kind: str) -> str:
 
 
 def remove_block(text: str, kind: str) -> str:
-    """Take the block out; the text around it stays as it is, up to blank lines at the seam."""
-    span = block_span(text, kind)
-    if span is None:
-        return text
+    """Take every block of this kind out (as `replace_block` keeps only one); the text around
+    stays as it is, up to blank lines at the seams."""
+    while (span := block_span(text, kind)) is not None:
+        text = _cut(text, span)
+    return text
+
+
+def _cut(text: str, span: tuple[int, int]) -> str:
     head, tail = text[: span[0]], text[span[1] :]
     cut = head.rstrip(" \t")
     if not cut or cut.endswith("\n"):
@@ -272,6 +276,12 @@ class ProjectsProto:
         else:
             entry.content = remove_block(entry.content, kind)
         return self.context(project, projects)
+
+    def setup_refusal(self, project: ProjectInfo, projects: list[ProjectInfo]) -> str | None:
+        """Why „Reparieren“ cannot set up the project: a lone mark (the service refuses it the
+        same way, with the sentence of `block_span`); None if it can."""
+        issues = context_issues(self.entry(projects, project.name).content)
+        return issues[0].message if issues else None
 
     def claude_md_check(self, project: ProjectInfo, projects: list[ProjectInfo]) -> ProjectCheck:
         """The check `claude_md`: with the arr block, off on purpose, or a lone mark."""

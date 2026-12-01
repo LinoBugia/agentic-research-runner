@@ -19,6 +19,7 @@ from nicegui import ui
 from arr.service.api_client import ApiClient
 from arr.service.api_models import SLUG as API_SLUG
 from arr.service.api_models import (
+    Action,
     ApiException,
     CreateProjectRequest,
     ErrorCode,
@@ -62,6 +63,13 @@ NOT_YET_NOTE = (
     "„In VS Code öffnen“, die CLAUDE.md und die Skills je Projekt kommen im nächsten Schritt; "
     "bisher gibt es sie nur im Prototyp mit Beispieldaten."
 )
+
+
+def opens_editor(action: Action) -> bool:
+    """Whether a check's action leads into the CLAUDE.md editor of the prototype (a link);
+    every other action, e.g. „Reparieren“ of the service, stays a button that repairs."""
+    url = action.url
+    return url.startswith("/projekte/") and "ansicht=claude-md" in url and "bearbeiten=1" in url
 
 
 def project_item_html(project: ProjectInfo, selected: bool) -> str:
@@ -289,9 +297,8 @@ class ProjektePage:
         self, project: ProjectInfo, missing: bool
     ) -> tuple[ProjectContext | None, bool]:
         """The CLAUDE.md of the project, and whether the prototype's parts are not there yet
-        (the service answers `not_allowed`: locked with a sentence, no error banner)."""
-        if missing:
-            return None, False
+        (the service answers `not_allowed`: locked with a sentence, no error banner). Asked
+        also when the folder is missing, so the service shows every project the same way."""
         try:
             return await self.api.get_project_context(project.name), False
         except ApiException as exc:
@@ -388,7 +395,7 @@ class ProjektePage:
                 )
                 action = check.action
                 if not ok and action is not None:
-                    if check.key == "claude_md":  # a lone mark: fix it in the editor
+                    if opens_editor(action):  # prototype: a lone mark is fixed in the editor
                         raw(
                             f'<a class="btn btn-sm" href="{esc(action.url)}">'
                             f"{esc(action.label)}</a>",
@@ -408,7 +415,7 @@ class ProjektePage:
                             action.label,
                             lambda: self._repair(project.name),
                             classes="btn btn-sm",
-                        ).mark("repair")
+                        ).mark("repair", f"repair-{check.key}")
 
     def _runs_html(self, runs: RunsPage | None, project: ProjectInfo) -> str:
         if runs is None:

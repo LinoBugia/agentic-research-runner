@@ -26,7 +26,7 @@ INTRO = (
 EFFECT = (
     "Im Prototyp ändern sich nur die Beispieldaten. In der fertigen App schreibt arr die Wahl in "
     "die project.yaml und setzt die Verweise unter .claude/skills/ neu; sie gilt ab der nächsten "
-    "Claude-Code-Session."
+    "Sitzung von Claude Code."
 )
 
 

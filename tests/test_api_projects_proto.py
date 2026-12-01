@@ -5,6 +5,7 @@ No model, no run.
 """
 
 import asyncio
+import contextlib
 import os
 import sys
 from collections.abc import Iterator
@@ -86,6 +87,29 @@ def test_a_text_that_has_the_block_stays_the_same_and_without_block_remove_is_a_
     assert remove_block("# P\nnichts\n", KIND) == "# P\nnichts\n"
 
 
+def test_two_blocks_of_one_kind_both_go_and_the_rest_stays() -> None:
+    text = f"# T\n{BLOCK}\nMitte\n\n{BLOCK}\nEnde ohne Zeilenende"
+    out = remove_block(text, KIND)
+    assert not has_block(out, KIND) and OPEN not in out and CLOSE not in out
+    assert out == "# T\n\nMitte\n\nEnde ohne Zeilenende"
+    assert insert_block(out, KIND).count(OPEN) == 1
+
+
+async def test_two_blocks_in_the_mock_are_both_taken_out() -> None:
+    api = MockApi()
+    first = names(api)[0]
+    ctx = await api.get_project_context(first)
+    doubled = await api.save_project_context(
+        first,
+        SaveProjectContextRequest(content=ctx.content + "\n" + BLOCK + "\n", version=ctx.version),
+    )
+    assert doubled.blocks[0].present
+    off = await api.set_project_block(
+        first, KIND, SetContextBlockRequest(present=False, version=doubled.version)
+    )
+    assert not off.blocks[0].present and OPEN not in off.content
+
+
 def test_a_lone_mark_is_reported_with_its_line() -> None:
     opened = "# P\n\nText\n" + OPEN + "\n## Arbeiten mit arr\n"
     issues = context_issues(opened)
@@ -154,6 +178,25 @@ async def test_block_off_on_purpose_stays_set_up_and_repair_keeps_it_off() -> No
         first, KIND, SetContextBlockRequest(present=True, version=off.version)
     )
     assert on.content == ctx.content  # the sample had the block at the end
+
+
+@pytest.mark.parametrize("dataset", list(Dataset))
+async def test_repair_refuses_a_lone_mark_and_reports_what_get_project_says(
+    dataset: Dataset,
+) -> None:
+    api = MockApi(dataset)
+    first, second, third = names(api)[:3]
+    ctx = await api.get_project_context(third)
+    with pytest.raises(ApiException) as caught:
+        await api.setup_project(third)
+    assert caught.value.error.code is ErrorCode.INVALID
+    assert caught.value.error.message == ctx.issues[0].message
+    assert not (await api.get_project(third)).setup_ok  # nothing claimed, nothing changed
+    for name in (first, second):
+        result = await api.setup_project(name)
+        assert result.project == await api.get_project(name)
+        assert result.project.setup_ok
+        assert not (await api.get_project_context(second)).blocks[0].present  # stays off
 
 
 async def test_a_lone_mark_blocks_switching_but_not_saving() -> None:
@@ -323,7 +366,8 @@ async def _every_new_call(api: MockApi) -> None:
         await api.set_project_skills(name, SetProjectSkillsRequest(mode="list", skills=["arr"]))
         await api.set_project_skills(name, SetProjectSkillsRequest(mode="all"))
         await api.open_project_in_vscode(name)
-        await api.setup_project(name)
+        with contextlib.suppress(ApiException):  # refused for a lone mark
+            await api.setup_project(name)
 
 
 async def test_the_prototype_writes_nothing_and_starts_nothing(tmp_path: Path) -> None:

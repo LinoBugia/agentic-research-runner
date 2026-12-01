@@ -15,13 +15,20 @@ from test_gui import gui_user
 from test_gui_screens import _walk, page_html, see
 from test_gui_setup import real_user
 
-from arr.service.api_models import SaveProjectContextRequest
+from arr.service.api_models import (
+    Action,
+    ProjectCheck,
+    ProjectInfo,
+    SaveProjectContextRequest,
+    Severity,
+)
 from arr.service.gui.components import project_context
 from arr.service.gui.components.project_context import ProjectContextPanel
 from arr.service.gui.components.project_skills import ProjectSkillsPanel
 from arr.service.gui.components.skill_editor import install_editor_js
 from arr.service.gui.pages.projekte import NOT_YET_NOTE
 from arr.service.mock_api import MockApi
+from arr.service.real_api import RealApi
 
 CLOSE = "<!-- /arr:user-agent -->"
 EVIL = "<script>alert(1)</script>"
@@ -148,6 +155,7 @@ async def test_block_checkbox_takes_out_and_inserts_and_the_check_knows_off() ->
         user.find(marker="block-user-agent").trigger("change", False)
         html = await see(user, "„Arbeiten mit arr“ herausgenommen")
         assert "Claude Code kennt in diesem Projekt die Hinweise zu arr nicht" in html
+        assert "Das zählt nicht als unvollständig" in html and "bleibt vollständig" not in html
         off = (await api.get_project_context(first)).content
         assert off == original[: original.index("<!-- arr:")].rstrip("\n") + "\n"
         await user.open(f"/projekte/{first}")
@@ -236,6 +244,54 @@ async def test_real_service_shows_the_parts_locked_without_error(wf: Path) -> No
             props = element_props(user, "open-vscode")
             assert "disabled" in props and props.get("title") == "Kommt im nächsten Schritt."
             assert "ctx-panel" not in html and "pskills" not in html
+
+
+async def test_repair_of_claude_md_in_the_service_is_a_button_that_repairs(wf: Path) -> None:
+    claude = wf / "projects" / "demo" / "CLAUDE.md"
+    claude.write_text("# Projekt: demo\n\nMein Wissen.\n", "utf-8")
+    async with real_user(wf) as (user, _api):
+        await user.open("/projekte/demo")
+        html = await see(user, "CLAUDE.md ohne arr-Block")
+        assert 'href="/projekte/demo">Reparieren</a>' not in html  # no link that only reloads
+        user.find(marker="repair-claude_md").click()
+        await see(user, "„demo“ repariert.")
+        text = claude.read_text("utf-8")
+        assert text.startswith("# Projekt: demo\n\nMein Wissen.\n")
+        assert "<!-- arr:user-agent -->" in text and "<!-- /arr:user-agent -->" in text
+
+
+class _FolderGone(RealApi):
+    """The service with a project whose folder is missing (a `folder` check, as in the mock)."""
+
+    async def list_projects(self) -> list[ProjectInfo]:
+        projects = await super().list_projects()
+        gone = ProjectCheck(
+            key="folder",
+            ok=False,
+            severity=Severity.ERROR,
+            message="demo fehlt unter projects.",
+            action=Action(label="Ordner suchen", url="/projekte/demo"),
+        )
+        return [
+            p.model_copy(update={"setup_ok": False, "checks": [gone, *p.checks]}) for p in projects
+        ]
+
+
+async def test_real_service_locks_the_parts_the_same_way_when_the_folder_is_missing(
+    wf: Path,
+) -> None:
+    api = _FolderGone(wf, base_url="http://test")
+    async with gui_user(api) as user:  # type: ignore[arg-type]
+        await api.start()
+        try:
+            await user.open("/projekte/demo?ansicht=skills")
+            html = await see(user, NOT_YET_NOTE)
+            assert 'class="tab-off"' in html and 'data-tab="skills"' not in html
+            assert "data-view-missing" not in html  # not the mock's „Nicht lesbar …“
+            assert "nicht prüfbar, solange der Ordner fehlt" in html  # the overview as before
+            assert "disabled" in element_props(user, "open-vscode")
+        finally:
+            await api.close()
 
 
 # --- A8: text from files and names only escaped --------------------------------------------------
