@@ -12,28 +12,32 @@ module (`ProjectInfo.folders` only counts files). Some names carry hostile text 
 (markup, control characters, line breaks): pages must show them escaped.
 """
 
-import difflib
 import hashlib
-import json
 import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from ruamel.yaml import YAML
-from ruamel.yaml.error import YAMLError
-
-from arr.models import Decider, Effort, Provider
-from arr.resolve import too_nested
+from arr.actions import (
+    MAX_ACTION_BYTES,
+    START_ACTIONS,
+    SkillSets,
+    StartActions,
+    check_description,
+    check_name,
+    new_action_text,
+    read_action_text,
+    start_action_text,
+    start_actions_message,
+)
+from arr.models import Effort, Provider
 from arr.service.api_models import (
     Action,
     ActionChangeResult,
     ActionFile,
     ActionInfo,
     ActionInput,
-    ActionIssue,
     ActionStartPreview,
     ActionStartRequest,
-    ActionSubmission,
     ApiException,
     CreateActionRequest,
     ErrorCode,
@@ -45,45 +49,20 @@ from arr.service.api_models import (
     SaveActionFileRequest,
     SaveActionFileResult,
     SkillKind,
+    StartActionsResult,
     StartFolder,
 )
-from arr.submissions.formats import BUILTIN
+from arr.service.gui.components.action_words import (
+    DECIDER_WORD,
+    KIND_WORD,
+    PROVIDER_WORD,
+    count_text,
+    provider_of_model,
+)
+from arr.service.real_api.actions import action_info
 
 if TYPE_CHECKING:
     from arr.service.mock_api import MockApi, _Run
-
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-HEAD_KEYS = ("name", "description", "submission", "inputs", "skills", "turns")
-SUBMISSION_KEYS = ("format", "name", "choices")
-FORMATS = tuple(BUILTIN)
-"""text, artifact, review, rating, list, decision"""
-DEFAULT_TURNS = 3
-TURNS_MAX = 20
-DESCRIPTION_MAX = 300
-MAX_HEAD_BYTES = 8 * 1024
-MAX_FILE_BYTES = 256 * 1024
-_OPEN = re.compile(r"\A---[ \t]*\r?\n")
-_FRONT = re.compile(r"\A---[ \t]*\r?\n(.*?)^---[ \t]*\r?$\n?", re.S | re.M)
-_GERMAN_KINDS = {
-    "datei": "file",
-    "dateien": "file",
-    "ordner": "folder",
-    "abgabe": "submission",
-    "abgaben": "submission",
-    "kanal": "channel",
-    "protokoll": "transcript",
-}
-
-KIND_WORD = {
-    InputKind.FILE: "Datei",
-    InputKind.FOLDER: "Ordner",
-    InputKind.RUN: "Run",
-    InputKind.PHASE: "Phase",
-    InputKind.SUBMISSION: "Abgabe",
-    InputKind.CHANNEL: "Kanal",
-    InputKind.TRANSCRIPT: "Protokoll",
-}
-"""German word of each input kind (also used by the pages)."""
 
 # --------------------------------------------------------------------------------------------
 # Sample actions (after the assignments of the start skills, src/arr/templates/skills/*/tasks)
@@ -186,360 +165,18 @@ def version_of(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
 
 
-# --------------------------------------------------------------------------------------------
-# Check of an action file (research-docs/11 §4.1, Auftrag W4c-01 §6.3)
-# --------------------------------------------------------------------------------------------
-
-
-def _suggest(word: str, choices: tuple[str, ...] | list[str]) -> str | None:
-    found = difflib.get_close_matches(word, list(choices), n=1, cutoff=0.6)
-    return found[0] if found else None
-
-
-def _listing(words: tuple[str, ...] | list[str]) -> str:
-    return ", ".join(words[:-1]) + " und " + words[-1] if len(words) > 1 else "".join(words)
-
-
-def _key_line(mapping: Any, key: Any, fallback: int) -> int:
-    """Line of `key` in the whole file (the head starts in line 2)."""
-    try:
-        return int(mapping.lc.key(key)[0]) + 2
-    except (AttributeError, KeyError, TypeError, IndexError):
-        return fallback
-
-
-class _Check:
-    """Collects the issues of one file."""
-
-    def __init__(self) -> None:
-        self.issues: list[ActionIssue] = []
-
-    def add(self, line: int | None, message: str, field: str | None = None) -> None:
-        self.issues.append(ActionIssue(line=line, message=message, field=field))
-
-
 def check_action(
-    file_name: str, text: str, tool_skills: set[str], other_skills: set[str]
-) -> ActionInfo:
-    """Read and check the file of action `file_name`; every problem with line and a German
-    sentence that says what to do. `tool_skills` may be named, `other_skills` exist but are no
-    tool skills (flows, the skill `arr`)."""
-    check = _Check()
-    size = len(text.encode("utf-8"))
-    text = text.removeprefix("\ufeff")  # a byte order mark of an editor is no content
-    match = _FRONT.match(text)
-    if match is None and _OPEN.match(text):
-        check.add(
-            1,
-            "Der Kopf ist nicht geschlossen: Nach seinen Einträgen fehlt eine Zeile „---“. Setze "
-            "sie zwischen Kopf und Auftrag.",
-        )
-        return ActionInfo(
-            name=file_name, task=text.strip(), issues=check.issues, valid=False, size=size
-        )
-    if match is None:
-        check.add(
-            1,
-            "Am Anfang der Datei fehlt der Kopf zwischen zwei Zeilen „---“. Setze ihn vor den "
-            "Auftrag, mit name, description und submission.",
-        )
-        return ActionInfo(
-            name=file_name, task=text.strip(), issues=check.issues, valid=False, size=size
-        )
-    head = match.group(1)
-    head_end = 1 + head.count("\n") + 1  # line of the closing `---`
-    task = text[match.end() :].strip()
-    data = _load_head(head, check)
-    info: dict[str, Any] = {"name": file_name, "task": task, "size": size}
-    if data is not None:
-        _check_head(data, file_name, check, info, tool_skills, other_skills)
-    if not task:
-        check.add(
-            head_end + 1,
-            "Unter dem Kopf fehlt der Auftrag. Schreib dort, was der Agent tun soll.",
-            "task",
-        )
-    errors = [i for i in check.issues if i.severity.value == "error"]
-    return ActionInfo(**info, issues=check.issues, valid=not errors)
-
-
-def _load_head(head: str, check: _Check) -> Any:
-    if len(head.encode("utf-8")) > MAX_HEAD_BYTES:
-        check.add(
-            2,
-            f"Der Kopf ist zu groß (höchstens {MAX_HEAD_BYTES // 1024} KB). Kürze ihn; lange "
-            "Texte gehören in den Auftrag darunter.",
-        )
-        return None
-    try:
-        data = YAML(typ="rt").load(head)
-    except RecursionError:
-        data = None
-        nested = True
-    except YAMLError as exc:
-        mark = getattr(exc, "problem_mark", None)
-        line = mark.line + 2 if mark is not None else 2
-        check.add(
-            line,
-            "Der Kopf ist kein gültiges YAML. Prüfe Einrückung, Doppelpunkte und "
-            "Anführungszeichen (Texte mit „: “ in Anführungszeichen setzen).",
-        )
-        return None
-    else:
-        nested = too_nested(data)
-    if nested:
-        check.add(
-            2,
-            "Der Kopf ist zu tief verschachtelt oder zu groß. Er braucht nur flache Einträge "
-            "wie name: pruefen.",
-        )
-        return None
-    if data is None:
-        data = {}
-    if not isinstance(data, dict):
-        check.add(2, "Der Kopf muss Einträge der Form „name: wert“ enthalten.")
-        return None
-    return data
-
-
-def _check_head(
-    data: dict[Any, Any],
     file_name: str,
-    check: _Check,
-    info: dict[str, Any],
+    text: str,
     tool_skills: set[str],
     other_skills: set[str],
-) -> None:
-    def line(key: str) -> int:
-        return _key_line(data, key, 1)
-
-    for key in data:
-        if key in HEAD_KEYS:
-            continue
-        word = str(key)
-        guess = _suggest(word, HEAD_KEYS)
-        hint = f"Meintest du „{guess}“?" if guess else f"Erlaubt sind {_listing(HEAD_KEYS)}."
-        check.add(_key_line(data, key, 1), f"Unbekannter Schlüssel „{word}“. {hint}", word)
-
-    # name
-    name = data.get("name")
-    if name is None:
-        check.add(1, f"Im Kopf fehlt „name“. Trag den Namen der Action ein: name: {file_name}.")
-    elif not isinstance(name, str) or not NAME_RE.fullmatch(name):
-        check.add(
-            line("name"),
-            f"Ungültiger Name „{name}“. Erlaubt sind Kleinbuchstaben, Ziffern und „-“, z. B. "
-            "beweis-pruefen.",
-            "name",
-        )
-    elif name != file_name:
-        check.add(
-            line("name"),
-            f"Der Name „{name}“ passt nicht zur Datei {file_name}.md. Schreib name: "
-            f"{file_name} oder lege eine neue Action an.",
-            "name",
-        )
-
-    # description
-    description = data.get("description")
-    if description is None or (isinstance(description, str) and not description.strip()):
-        check.add(
-            line("description") if "description" in data else 1,
-            "Im Kopf fehlt „description“. Beschreib in einem Satz, was die Action tut; die "
-            "Beschreibung ist für dich, nicht für den Agenten.",
-            "description",
-        )
-    elif not isinstance(description, str):
-        check.add(line("description"), "„description“ muss ein Text sein.", "description")
-    elif len(description) > DESCRIPTION_MAX:
-        check.add(
-            line("description"),
-            f"Die Beschreibung ist zu lang (höchstens {DESCRIPTION_MAX} Zeichen). Kürze sie "
-            "auf einen Satz.",
-            "description",
-        )
-    else:
-        info["description"] = " ".join(description.split())
-
-    info["submission"] = _check_submission(data, check, line)
-    info["inputs"] = _check_inputs(data, check, line)
-    info["skills"] = _check_skills(data, check, line, tool_skills, other_skills)
-
-    # turns
-    turns = data.get("turns", DEFAULT_TURNS)
-    if isinstance(turns, bool) or not isinstance(turns, int) or not 1 <= turns <= TURNS_MAX:
-        check.add(
-            line("turns"),
-            f"„turns“ muss eine ganze Zahl von 1 bis {TURNS_MAX} sein (Standard "
-            f"{DEFAULT_TURNS}): so oft setzt arr ohne Abgabe fort.",
-            "turns",
-        )
-    else:
-        info["turns"] = turns
-
-
-def _check_submission(data: dict[Any, Any], check: _Check, line: Any) -> ActionSubmission | None:
-    allowed = f"Erlaubt sind {_listing(FORMATS)}."
-    sub = data.get("submission")
-    if sub is None:
-        check.add(
-            1,
-            "Im Kopf fehlt „submission“. Gib das Format der Abgabe an, z. B. submission: "
-            "{ format: text }.",
-            "submission",
-        )
-        return None
-    if isinstance(sub, str):
-        check.add(
-            line("submission"),
-            f"„submission“ braucht die Form {{ format: … }}. Schreib submission: "
-            f"{{ format: {sub} }}.",
-            "submission",
-        )
-        return None
-    if not isinstance(sub, dict):
-        check.add(
-            line("submission"),
-            "„submission“ braucht die Form { format: text }.",
-            "submission",
-        )
-        return None
-    here = line("submission")
-    ok = True
-    for key in sub:
-        if key not in SUBMISSION_KEYS:
-            guess = _suggest(str(key), SUBMISSION_KEYS)
-            hint = f"Meintest du „{guess}“?" if guess else "Erlaubt sind format, name und choices."
-            check.add(
-                _key_line(sub, key, here),
-                f"Unbekannter Schlüssel „{key}“ in „submission“. {hint}",
-                f"submission.{key}",
-            )
-            ok = False
-    fmt = sub.get("format")
-    if fmt is None:
-        check.add(here, f"In „submission“ fehlt „format“. {allowed}", "submission.format")
-        return None
-    if not isinstance(fmt, str) or fmt not in FORMATS:
-        guess = _suggest(str(fmt), FORMATS)
-        hint = f"Meintest du „{guess}“?" if guess else allowed
-        check.add(
-            _key_line(sub, "format", here),
-            f"Unbekanntes Format „{fmt}“. {hint}",
-            "submission.format",
-        )
-        return None
-    name = sub.get("name")
-    if name is not None and (not isinstance(name, str) or not NAME_RE.fullmatch(name)):
-        check.add(
-            _key_line(sub, "name", here),
-            f"Ungültiger Name der Abgabe „{name}“. Erlaubt sind Kleinbuchstaben, Ziffern und "
-            "„-“, z. B. beweis.",
-            "submission.name",
-        )
-        ok = False
-    choices = sub.get("choices")
-    if choices is not None and fmt != "decision":
-        check.add(
-            _key_line(sub, "choices", here),
-            "„choices“ gibt es nur beim Format decision. Entferne „choices“ oder nimm "
-            "format: decision.",
-            "submission.choices",
-        )
-        ok = False
-    elif fmt == "decision" and (
-        not isinstance(choices, list)
-        or len(choices) < 2
-        or not all(isinstance(c, str) and c.strip() for c in choices)
-    ):
-        check.add(
-            _key_line(sub, "choices", here),
-            "Das Format decision braucht „choices“ mit mindestens zwei Möglichkeiten als Text, "
-            "z. B. choices: [weiter, stopp].",
-            "submission.choices",
-        )
-        ok = False
-    if not ok:
-        return None
-    return ActionSubmission(
-        format=fmt,
-        name=name,
-        choices=[str(c) for c in choices] if isinstance(choices, list) else [],
+    broken_skills: set[str] | None = None,
+) -> ActionInfo:
+    """Check a file with the reader of the core (`arr.actions`) and give the API model."""
+    sets = SkillSets(
+        frozenset(tool_skills), frozenset(other_skills), frozenset(broken_skills or ())
     )
-
-
-def _check_inputs(data: dict[Any, Any], check: _Check, line: Any) -> list[InputKind]:
-    raw = data.get("inputs", [])
-    if raw is None:
-        raw = []
-    if not isinstance(raw, list):
-        check.add(
-            line("inputs"),
-            "„inputs“ muss eine Liste sein, z. B. inputs: [file, submission]; ohne Eingaben: "
-            "inputs: [].",
-            "inputs",
-        )
-        return []
-    kinds: list[InputKind] = []
-    names = [k.value for k in InputKind]
-    for value in raw:
-        word = str(value)
-        if word not in names:
-            guess = _GERMAN_KINDS.get(word.lower()) or _suggest(word, names)
-            hint = f"Meintest du „{guess}“?" if guess else f"Erlaubt sind {_listing(names)}."
-            check.add(line("inputs"), f"Unbekannte Eingabe-Art „{word}“. {hint}", "inputs")
-            continue
-        kind = InputKind(word)
-        if kind in kinds:
-            check.add(
-                line("inputs"),
-                f"„{word}“ steht zweimal in „inputs“. Lass einen Eintrag weg.",
-                "inputs",
-            )
-            continue
-        kinds.append(kind)
-    return kinds
-
-
-def _check_skills(
-    data: dict[Any, Any],
-    check: _Check,
-    line: Any,
-    tool_skills: set[str],
-    other_skills: set[str],
-) -> list[str]:
-    raw = data.get("skills", [])
-    if raw is None:
-        raw = []
-    if not isinstance(raw, list):
-        check.add(
-            line("skills"),
-            "„skills“ muss eine Liste von Namen sein, z. B. skills: [sympy-check]; ohne Skills: "
-            "skills: [].",
-            "skills",
-        )
-        return []
-    out: list[str] = []
-    for value in raw:
-        word = str(value)
-        if word in tool_skills:
-            if word not in out:
-                out.append(word)
-            continue
-        if word in other_skills:
-            check.add(
-                line("skills"),
-                f"„{word}“ ist kein Werkzeug-Skill. Eine Action nennt nur Werkzeug-Skills; "
-                "Flows und der Skill arr gehen hier nicht.",
-                "skills",
-            )
-            continue
-        guess = _suggest(word, sorted(tool_skills))
-        hint = f"Meintest du „{guess}“?" if guess else "Leg ihn unter Skills an oder entferne ihn."
-        check.add(
-            line("skills"), f"Den Skill „{word}“ gibt es im Workfolder nicht. {hint}", "skills"
-        )
-    return out
+    return action_info(read_action_text(file_name, text, sets))
 
 
 # --------------------------------------------------------------------------------------------
@@ -547,15 +184,16 @@ def _check_skills(
 # --------------------------------------------------------------------------------------------
 
 
-def _skill_sets(api: "MockApi") -> tuple[set[str], set[str]]:
-    tools = {s.name for s in api.state.skills if s.kind is SkillKind.TOOL}
-    others = {s.name for s in api.state.skills} - tools
-    return tools, others
+def _skill_sets(api: "MockApi") -> SkillSets:
+    """Valid tool skills, other skills (flows, `arr`) and broken tool skills of the mock."""
+    tools = {s.name for s in api.state.skills if s.kind is SkillKind.TOOL and s.valid}
+    broken = {s.name for s in api.state.skills if s.kind is SkillKind.TOOL and not s.valid}
+    others = {s.name for s in api.state.skills if s.kind is not SkillKind.TOOL}
+    return SkillSets(frozenset(tools), frozenset(others), frozenset(broken))
 
 
 def _info(api: "MockApi", name: str, text: str) -> ActionInfo:
-    tools, others = _skill_sets(api)
-    return check_action(name, text, tools, others)
+    return action_info(read_action_text(name, text, _skill_sets(api)))
 
 
 def _not_found(name: str) -> ApiException:
@@ -602,10 +240,12 @@ def save_action_file(
 ) -> SaveActionFileResult:
     """Save in memory and check; a changed file is never overwritten (`conflict`)."""
     current = _text(api, name)
-    if len(request.content.encode("utf-8")) > MAX_FILE_BYTES or "\x00" in request.content:
+    if len(request.content.encode("utf-8", "surrogatepass")) > MAX_ACTION_BYTES or (
+        "\x00" in request.content
+    ):
         raise ApiException.of(
             ErrorCode.INVALID,
-            f"{name}.md wäre zu groß oder ist kein Text (höchstens {MAX_FILE_BYTES // 1024} KB).",
+            f"{name}.md wäre zu groß oder ist kein Text (höchstens {MAX_ACTION_BYTES // 1024} KB).",
             field="content",
         )
     if request.version != version_of(current):
@@ -621,50 +261,40 @@ def save_action_file(
     )
 
 
-NEW_TASK = (
-    "Beschreib hier den Auftrag für den Agenten: was er tun soll, womit er arbeitet und was er "
-    "abgibt. Eingaben nennt arr ihm selbst."
-)
-NEW_DESCRIPTION = "Beschreib in einem Satz, was diese Action tut."
-
-
-def new_action_text(name: str, description: str = "") -> str:
-    """The file of a new action: a filled, valid head and a placeholder task."""
-    text = " ".join(description.split()) or NEW_DESCRIPTION
-    quoted = json.dumps(text, ensure_ascii=False)  # a JSON string is a valid YAML string
-    return (
-        f"---\nname: {name}\ndescription: {quoted}\nsubmission: {{ format: text }}\n"
-        f"inputs: []\nskills: []\nturns: {DEFAULT_TURNS}\n---\n{NEW_TASK}\n"
-    )
-
-
 def create_action(api: "MockApi", request: CreateActionRequest) -> ActionChangeResult:
     """A new action in memory; the name must be free and valid."""
-    name = request.name.strip()
-    if not NAME_RE.fullmatch(name):
-        raise ApiException.of(
-            ErrorCode.INVALID,
-            f"Ungültiger Name „{name}“. Erlaubt sind Kleinbuchstaben, Ziffern und „-“, z. B. "
-            "beweis-pruefen.",
-            field="name",
-        )
+    name = request.name.strip(" ")
+    problem = check_name(name)
+    if problem is not None:
+        raise ApiException.of(ErrorCode.INVALID, problem, field="name")
     if name in api.state.action_texts:
         raise ApiException.of(
             ErrorCode.CONFLICT,
             f"Die Action „{name}“ gibt es schon. Wähle einen anderen Namen.",
             field="name",
         )
-    if len(request.description) > DESCRIPTION_MAX:
-        raise ApiException.of(
-            ErrorCode.INVALID,
-            f"Die Beschreibung ist zu lang (höchstens {DESCRIPTION_MAX} Zeichen).",
-            field="description",
-        )
+    problem = check_description(request.description)
+    if problem is not None:
+        raise ApiException.of(ErrorCode.INVALID, problem, field="description")
     text = new_action_text(name, request.description)
     api.state.action_texts[name] = text
     return ActionChangeResult(
         action=_info(api, name, text),
         message=f"Action „{name}“ angelegt. Schreib jetzt den Auftrag.",
+    )
+
+
+def install_start_actions(api: "MockApi") -> StartActionsResult:
+    """The start actions of the package in memory; an action with the same name stays."""
+    done = StartActions()
+    for name in START_ACTIONS:
+        if name in api.state.action_texts:
+            done.existing.append(name)
+        else:
+            api.state.action_texts[name] = start_action_text(name)
+            done.created.append(name)
+    return StartActionsResult(
+        created=done.created, existing=done.existing, message=start_actions_message(done)
     )
 
 
@@ -901,25 +531,9 @@ def list_input_sources(
 # Start preview (nothing starts, research-docs/11 §3.2a, §3.4)
 # --------------------------------------------------------------------------------------------
 
-DECIDER_WORD = {
-    Decider.USER: "du",
-    Decider.GATEKEEPER: "Aufsichts-Agent",
-    Decider.GATEKEEPER_THEN_USER: "Aufsichts-Agent, bei Zweifel du",
-}
-PROVIDER_WORD = {Provider.CLAUDE: "Claude", Provider.CODEX: "ChatGPT (Codex)"}
 CLAUDE_EFFORTS = (Effort.LOW, Effort.MEDIUM, Effort.HIGH, Effort.XHIGH, Effort.MAX)
 NAME_MAX = 80
 ADDITION_MAX = 20_000
-
-
-def count_text(n: int, one: str, many: str) -> str:
-    """„1 Datei“, „3 Dateien“."""
-    return f"{n} {one if n == 1 else many}"
-
-
-def provider_of_model(model: str) -> Provider:
-    """The provider a model belongs to (the mock knows Claude and gpt models)."""
-    return Provider.CODEX if model.startswith("gpt") else Provider.CLAUDE
 
 
 def _slug(text: str) -> str:

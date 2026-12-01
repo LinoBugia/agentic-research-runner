@@ -34,6 +34,13 @@ from arr.service.api_models import (
     StartFolder,
     WorkfolderSettingsInfo,
 )
+from arr.service.gui.components.action_words import (
+    DECIDER_WORD,
+    KIND_WORD,
+    PROVIDER_WORD,
+    count_text,
+    provider_of_model,
+)
 from arr.service.gui.components.base import button, esc, markdown_html, raw, set_disabled
 from arr.service.gui.components.form import Field, checkbox
 from arr.service.gui.components.input_picker import InputPicker, shown, size_text, source_key
@@ -44,13 +51,6 @@ from arr.service.gui.pages.neuer_run import (
     money_text,
     parse_duration,
     parse_money,
-)
-from arr.service.mock_actions import (
-    DECIDER_WORD,
-    KIND_WORD,
-    PROVIDER_WORD,
-    count_text,
-    provider_of_model,
 )
 
 PARAMS: list[tuple[int, str, str]] = [
@@ -180,6 +180,13 @@ class ActionStartMask:
     async def open(self, action: ActionInfo, defaults: ActionStartRequest) -> None:
         """Fill the mask for `action` with `defaults` (the standards) and show it."""
         self.action = action
+        await self._load_lists()
+        # a tool skill of the action that is missing or broken is no standard: it stays out
+        # (shown unchecked and locked, with the way out; Entscheidung 14 of the user)
+        usable = {s.name for s in self.tool_skills if s.valid}
+        defaults = defaults.model_copy(
+            update={"skills": [n for n in defaults.skills if n in usable]}
+        )
         self.standard = defaults
         self.req = defaults.model_dump()
         self.req["inputs"] = list(defaults.inputs)
@@ -195,7 +202,6 @@ class ActionStartMask:
         self.preview = None
         self.issues = []
         self.local = {}
-        await self._load_lists()
         self.overlay.set_title(f"Action starten · {action.name}", action.description)
         self._render()
         self.overlay.open()
@@ -563,33 +569,56 @@ class ActionStartMask:
         raw('<span class="act-label">Skills</span>', tag="span")
         if not self.tool_skills:
             raw('<span class="help">Keine Werkzeug-Skills im Workfolder.</span>', tag="span")
+        known = {s.name for s in self.tool_skills}
+        missing = [name for name in action.skills if name not in known]
         with ui.element("div").classes("act-skills"):
+            for name in missing:  # named by the action, not in the workfolder
+                self._locked_skill(name, from_action=True)
             for skill in self.tool_skills:
+                if not skill.valid:
+                    self._locked_skill(skill.name, from_action=skill.name in action.skills)
+                    continue
                 from_action = skill.name in action.skills
                 note = " · aus der Action" if from_action else ""
-                dom = f"in-skill-{esc(skill.name)}"
-                attrs = f'id="{dom}"'
-                if not skill.valid:  # visible, but locked, with the reason
-                    attrs += f' disabled aria-disabled="true" aria-describedby="{dom}-why"'
                 box = checkbox(
                     skill.name,
                     checked=skill.name in self.req["skills"],
                     on_change=lambda v, n=skill.name: self._skill(n, bool(v)),
                     marker=f"skill-{skill.name}",
-                    attrs=attrs,
+                    attrs=f'id="in-skill-{esc(skill.name)}"',
                 )
                 if note:
                     with box:
                         raw(f'<span class="faint small">{esc(note)}</span>', tag="span")
-                if not skill.valid:
-                    raw(
-                        f'<span class="small lock-reason" id="{dom}-why">Ungültig: behebe ihn '
-                        f'unter <a href="/skills/{esc(skill.name)}">Skills</a>, dann lässt er '
-                        "sich wählen.</span>",
-                        tag="span",
-                    ).mark(f"skill-locked-{skill.name}")
         self._flag("skills", "die der Action")
         self._error_slot("skills")
+
+    def _locked_skill(self, name: str, *, from_action: bool) -> None:
+        """A tool skill that cannot be chosen: visible, unchecked, locked, with the way out."""
+        dom = f"in-skill-{esc(name)}"
+        box = checkbox(
+            name,
+            checked=False,
+            on_change=lambda _v: None,
+            marker=f"skill-{name}",
+            attrs=f'id="{dom}" disabled aria-disabled="true" aria-describedby="{dom}-why"',
+        )
+        if from_action:
+            with box:
+                raw('<span class="faint small"> · aus der Action</span>', tag="span")
+            reason = (
+                f"„{esc(name)}“ fehlt oder ist ungültig. Repariere ihn unter "
+                f'<a href="/skills/{esc(name)}">Skills</a> oder nimm ihn aus der Action (Reiter '
+                "Datei); der Start lässt ihn bis dahin weg."
+            )
+        else:
+            reason = (
+                f'Ungültig: behebe ihn unter <a href="/skills/{esc(name)}">Skills</a>, dann '
+                "lässt er sich wählen."
+            )
+        raw(f'<span class="small lock-reason" id="{dom}-why">{reason}</span>', tag="span").mark(
+            f"skill-locked-{name}"
+        )
 
     def _section_limits(self) -> None:
         std = self.standard

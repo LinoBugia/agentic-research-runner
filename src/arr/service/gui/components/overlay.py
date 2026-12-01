@@ -14,15 +14,28 @@ from typing import Any
 
 from nicegui import ui
 
+from arr.service.gui.app import STATIC_DIR, STATIC_URL
 from arr.service.gui.components.base import button, esc, raw
 
 _ids = itertools.count(1)
+
+
+def use_actions_css() -> None:
+    """Load the styles of the overlay, the start mask and the input selection once per page,
+    so the building blocks look right on any page (review B9 of W4c-01)."""
+    client = ui.context.client
+    if getattr(client, "_arr_actions_css", False):
+        return
+    client._arr_actions_css = True  # type: ignore[attr-defined]
+    version = int(max(p.stat().st_mtime for p in STATIC_DIR.iterdir()))
+    ui.add_head_html(f'<link rel="stylesheet" href="{STATIC_URL}/actions.css?v={version}">')
 
 
 class Overlay:
     """The frame of an overlay: head with title and close button, scrolling body, footer."""
 
     def __init__(self, *, marker: str = "overlay", on_closed: Callable[[], Any] | None = None):
+        use_actions_css()
         self.id = f"overlay-{next(_ids)}"
         self.heading_id = f"{self.id}-h"
         self.element = (

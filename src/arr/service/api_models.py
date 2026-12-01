@@ -2982,3 +2982,12 @@ class ActionStartPreview(ApiModel):
     def ok(self) -> bool:
         """True when the request has no issues."""
         return not self.issues
+
+
+class StartActionsResult(ApiModel):
+    """Start actions created in the workfolder: `created`, `existing` (same name already
+    there, never overwritten), `message`: German sentence."""
+
+    created: list[str] = Field(default_factory=list)
+    existing: list[str] = Field(default_factory=list)
+    message: str

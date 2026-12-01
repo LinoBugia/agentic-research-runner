@@ -570,6 +570,10 @@ class ApiClient(Protocol):
         """What a start would do, with issues per field; starts nothing (prototype)."""
         ...
 
+    async def install_start_actions(self) -> "StartActionsResult":
+        """Create the missing start actions in `actions/`; never overwrites one."""
+        ...
+
 
 from arr.service.api_models import (  # noqa: E402 - the actions' part stays at the file's end
     ActionChangeResult,
@@ -582,4 +586,5 @@ from arr.service.api_models import (  # noqa: E402 - the actions' part stays at 
     InputSource,
     SaveActionFileRequest,
     SaveActionFileResult,
+    StartActionsResult,
 )

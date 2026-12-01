@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
+from arr.actions import ActionFileError, install_start_actions
 from arr.errors import ArrError
 from arr.models import ProjectSettings, WorkfolderSettings
 from arr.resolve import load_yaml_model
@@ -62,7 +63,7 @@ USER_AGENT_BLOCK = "user-agent"
 RESEARCH_AGENT_BLOCK = "research-agent"
 
 _PROJECT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-_WORKFOLDER_DIRS = ("projects", "skills", "runs", ".arr", ".arr/logs")
+_WORKFOLDER_DIRS = ("projects", "skills", "actions", "runs", ".arr", ".arr/logs")
 _WORKFOLDER_FILES = (("arr.yaml", SETTINGS_FILE), ("README.md", "README.md"))
 _PROJECT_FOLDERS = ("notes", "tex", "code", "results")
 
@@ -130,6 +131,12 @@ def init_workfolder(path: Path) -> Path:
             except SkillFileError as exc:
                 raise ArrError(
                     f"Die Start-Skills ließen sich nicht anlegen: {exc.message}"
+                ) from None
+            try:
+                install_start_actions(root)
+            except ActionFileError as exc:
+                raise ArrError(
+                    f"Die Start-Actions ließen sich nicht anlegen: {exc.message}"
                 ) from None
         for target, template in _WORKFOLDER_FILES:
             _write_new(root / target, read_template("workfolder", template))
