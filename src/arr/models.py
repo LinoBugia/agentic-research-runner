@@ -1350,6 +1350,32 @@ class ApprovalOverride(StrictModel):
     gatekeeper: GatekeeperSettings | None = None
 
 
+class ActionSource(StrictModel):
+    """One chosen input of an action run (research-docs/11 §4.2, docs/11 §4.2): the kind and
+    its address, never a path from a run: `path` (relative, in the project) for `file` and
+    `folder`, else the run ID and the part (phase name, submission number, channel name,
+    agent ID). `with_transcripts` only for a whole run."""
+
+    kind: Literal["file", "folder", "run", "phase", "submission", "channel", "transcript"]
+    path: str | None = None
+    run_id: str | None = None
+    part: str | None = None
+    with_transcripts: bool = False
+
+
+class ActionRun(StrictModel):
+    """`action:` of an action run (W4c-04, research-docs/11 §3.2, §3.4): the action as its
+    file was read at the start (`file`, the run keeps its own copy), the addition, the inputs
+    in the order of the mask and whether the project knowledge goes into the context. Only
+    the user's start in the GUI sets it; a request of Claude Code cannot (E15)."""
+
+    name: str
+    file: str
+    addition: str = ""
+    inputs: list[ActionSource] = Field(default_factory=list)
+    project_knowledge: bool = False
+
+
 class RunInput(_PlanFields):
     """Content of a `run.yaml` as passed in, stored as `run.input.yaml` (docs/02 §3).
 
@@ -1379,6 +1405,7 @@ class RunInput(_PlanFields):
     phases: list[PhaseSpec] = Field(default_factory=list, max_length=MAX_PHASES)
     formats: dict[FormatName, OwnFormat] = Field(default_factory=dict, max_length=MAX_FORMATS)
     seed: dict[Slug, SeedSpec] = Field(default_factory=dict, max_length=MAX_SEEDS)
+    action: ActionRun | None = Field(default=None, description="Only of an action run (W4c-04)")
 
     @model_validator(mode="after")
     def _one_task(self) -> Self:

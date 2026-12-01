@@ -71,7 +71,7 @@ from arr.runs.inspect import (
 )
 from arr.runs.manager import Finalizer, RunManager, mark_interrupted_runs, set_run_status
 from arr.runs.orchestrator import ORCHESTRATOR_LOG, OrchestratorLog, profile_shown
-from arr.runs.prepare import PreparedAgent, RunMeta, load_run_meta, new_run_id
+from arr.runs.prepare import PreparedAgent, RunMeta, load_run_meta, new_run_id, run_label
 from arr.runs.secret_scan import (
     SCAN_KIND,
     ScanReport,
@@ -513,7 +513,7 @@ def reserve_run(
     runs.mkdir(parents=True, exist_ok=True)
     resolved = launch.resolved
     for _ in range(50):
-        run_id = new_run_id(resolved.project, resolved.skill, now=moment)
+        run_id = new_run_id(resolved.project, run_label(launch.run_input), now=moment)
         folder = runs / run_id
         try:
             folder.mkdir()
@@ -528,6 +528,7 @@ def reserve_run(
             name=resolved.name,
             created=moment.timestamp(),
             arr_version=__version__,
+            action=launch.run_input.action.name if launch.run_input.action else None,
         )
         (folder / "meta.json").write_text(meta.model_dump_json(indent=2) + "\n", encoding="utf-8")
         return folder
