@@ -257,17 +257,85 @@ async def test_a_huge_claude_md_is_not_scanned_by_the_check_row(api: RealApi, wf
 # --- B7: never write out of the project through a link -----------------------------------------
 
 
-async def test_setup_refuses_a_claude_md_link_without_block(
-    wf: Path, tmp_path: Path, api: RealApi
+async def test_repair_writes_through_a_claude_md_link_inside_the_project(
+    wf: Path, api: RealApi
+) -> None:
+    agents = demo(wf) / "AGENTS.md"
+    agents.write_text("# Für alle Agenten\n\nWissen.\n", "utf-8")
+    claude(wf).unlink()
+    os.symlink("AGENTS.md", claude(wf))  # the common set-up CLAUDE.md -> AGENTS.md
+    row = next(c for c in (await api.get_project("demo")).checks if c.key == "claude_md")
+    assert not row.ok and "ohne arr-Block" in row.message  # read through the link
+    await api.setup_project("demo")
+    assert claude(wf).is_symlink() and OPEN in agents.read_text("utf-8")
+    assert agents.read_text("utf-8").startswith("# Für alle Agenten\n\nWissen.\n")
+    row = next(c for c in (await api.get_project("demo")).checks if c.key == "claude_md")
+    assert row.ok
+
+
+@pytest.mark.parametrize("where", ["outside", "nowhere"])
+async def test_repair_skips_a_claude_md_link_out_and_repairs_the_rest(
+    wf: Path, tmp_path: Path, api: RealApi, where: str
 ) -> None:
     target = tmp_path / "fremd.md"
-    target.write_text("# Fremd\n", "utf-8")
+    if where == "outside":
+        target.write_text("# Fremd\n", "utf-8")
     claude(wf).unlink()
     os.symlink(target, claude(wf))
-    with pytest.raises(ApiException) as caught:
-        await api.setup_project("demo")  # „Reparieren“
-    assert "Verweis" in caught.value.error.message
-    assert target.read_text("utf-8") == "# Fremd\n"
+    (demo(wf) / ".mcp.json").unlink()
+    import shutil
+
+    shutil.rmtree(demo(wf) / ".claude")
+    result = await api.setup_project("demo")
+    assert "Verweis aus dem Projektordner hinaus oder ins Leere" in result.message
+    assert (demo(wf) / ".mcp.json").is_file() and (
+        demo(wf) / ".claude" / "skills" / "arr"
+    ).is_symlink()
+    if where == "outside":
+        assert target.read_text("utf-8") == "# Fremd\n"
+    else:
+        assert not target.exists()
+    row = next(c for c in result.project.checks if c.key == "claude_md")
+    assert not row.ok and "Verweis aus dem Projektordner hinaus" in (row.detail or "")
+    assert row.action is None  # „Reparieren“ would not help
+
+
+async def test_repair_skips_an_mcp_json_link_out(wf: Path, tmp_path: Path, api: RealApi) -> None:
+    outside = tmp_path / "fremd.json"
+    outside.write_text('{"mcpServers": {}}\n', "utf-8")
+    (demo(wf) / ".mcp.json").unlink()
+    os.symlink(outside, demo(wf) / ".mcp.json")
+    result = await api.setup_project("demo")
+    assert ".mcp.json ist ein Verweis" in result.message
+    assert outside.read_text("utf-8") == '{"mcpServers": {}}\n'
+
+
+def test_two_spellings_of_one_file_share_one_lock(wf: Path, tmp_path: Path) -> None:
+    alias = tmp_path / "alias"
+    os.symlink(demo(wf), alias)  # the same folder, written two ways
+    for _round in range(10):
+        errors: list[BaseException] = []
+
+        def change(
+            folder: Path, key: str, value: Any, errors: list[BaseException] = errors
+        ) -> None:
+            try:
+                update_project_settings(folder, lambda d: d.__setitem__(key, value))
+            except BaseException as exc:  # noqa: BLE001 - collected for the assertion
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=change, args=(demo(wf), "copy_exclude", [f"r{_round}/**"])),
+            threading.Thread(target=change, args=(alias, "context_blocks_off", [KIND])),
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert errors == []
+        settings = load_project_settings(demo(wf))
+        assert settings.copy_exclude == [f"r{_round}/**"] and settings.context_blocks_off == [KIND]
+        update_project_settings(demo(wf), lambda d: d.pop("context_blocks_off", None))
 
 
 @pytest.mark.parametrize("which", [".claude", ".claude/skills"])

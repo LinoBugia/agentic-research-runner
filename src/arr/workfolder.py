@@ -38,6 +38,7 @@ from arr.skills import (
     discover_skills,
     install_start_skill,
     install_start_skills,
+    internal_link_target,
     link_user_skills,
     skills_for_user_agent,
 )
@@ -151,6 +152,18 @@ def init_workfolder(path: Path) -> Path:
     return root
 
 
+def _link_out(file: Path, project_real: str) -> str | None:
+    """A warning if `file` is a link out of the project or into nothing (arr leaves it alone);
+    None for a real file, a missing one or a link that stays in the project."""
+    if not file.is_symlink() or internal_link_target(file, project_real) is not None:
+        return None
+    return (
+        f"{file.name} ist ein Verweis aus dem Projektordner hinaus oder ins Leere; arr ändert "
+        f"sie nicht. Ersetze den Verweis durch eine Datei im Projekt, wenn arr sie einrichten "
+        "soll."
+    )
+
+
 def _write_new(path: Path, text: str) -> bool:
     """Write `text` to `path` unless something (even a broken link) is already there."""
     try:
@@ -259,7 +272,9 @@ _LOCKS_GUARD = threading.Lock()
 def _file_lock(path: Path) -> threading.Lock:
     """One lock per file around read, change and replace (changes in parallel threads)."""
     with _LOCKS_GUARD:
-        return _LOCKS.setdefault(os.path.abspath(path), threading.Lock())
+        # one key for every spelling of the same file: the resolved folder plus the name
+        key = os.path.join(os.path.realpath(path.parent), path.name)
+        return _LOCKS.setdefault(key, threading.Lock())
 
 
 def _round_trip() -> YAML:
@@ -567,9 +582,13 @@ def setup_project(
     settings = load_project_settings(project)
     catalog = discover_skills(root / "skills")
     user_skills = skills_for_user_agent(catalog, settings)
+    project_real = os.path.realpath(project)
     mcp_file = project / ".mcp.json"
+    mcp_skip = _link_out(mcp_file, project_real)
+    if mcp_skip:
+        result.warnings.append(mcp_skip)
     mcp_data: dict[str, Any] | None = None
-    if mcp_file.is_file():
+    if not mcp_skip and mcp_file.is_file():
         try:
             mcp_data = json.loads(mcp_file.read_text(encoding="utf-8"))
             servers = mcp_data.get("mcpServers", {})
@@ -581,8 +600,15 @@ def setup_project(
                 "oder benenne sie um, dann kann arr den Server „arr“ eintragen."
             ) from None
     claude_file = project / "CLAUDE.md"
+    claude_skip = _link_out(claude_file, project_real)
+    if claude_skip:
+        result.warnings.append(claude_skip)
     try:
-        claude_text = claude_file.read_text(encoding="utf-8") if claude_file.is_file() else None
+        claude_text = (
+            claude_file.read_text(encoding="utf-8")
+            if not claude_skip and claude_file.is_file()
+            else None
+        )
     except UnicodeDecodeError:
         raise _not_utf8(claude_file) from None
     if claude_text is not None:
@@ -590,7 +616,9 @@ def setup_project(
 
     # CLAUDE.md
     claude_template = read_template("project", "CLAUDE.md")
-    if claude_text is None:
+    if claude_skip:
+        result.skipped.append("CLAUDE.md")
+    elif claude_text is None:
         if _write_new(
             claude_file, Template(claude_template).safe_substitute(projekt=title or project.name)
         ):
@@ -602,20 +630,20 @@ def setup_project(
     ):
         result.skipped.append("CLAUDE.md")  # switched off on purpose (project.yaml)
     elif block_span(claude_text, USER_AGENT_BLOCK) is None:
-        if claude_file.is_symlink():  # as the CLAUDE.md tab: never write through a link
-            raise ArrError(
-                f"{claude_file} ist ein Verweis auf eine andere Datei; arr schreibt nicht durch "
-                "Verweise. Ersetze ihn durch eine echte Datei, dann ergänzt arr den arr-Block."
-            )
-        # keeps `\r\n` line ends; the block is the template's
-        claude_file.write_text(insert_block(claude_text, USER_AGENT_BLOCK), "utf-8", newline="")
+        # keeps `\r\n` line ends; the block is the template's. A link inside the project is
+        # written at its target in the project (e.g. CLAUDE.md -> AGENTS.md)
+        Path(os.path.realpath(claude_file)).write_text(
+            insert_block(claude_text, USER_AGENT_BLOCK), "utf-8", newline=""
+        )
         result.updated.append("CLAUDE.md")
     else:
         result.skipped.append("CLAUDE.md")
 
     # .mcp.json
     servers = mcp_data.get("mcpServers", {}) if mcp_data is not None else {}
-    if mcp_data is None:
+    if mcp_skip:
+        result.skipped.append(".mcp.json")
+    elif mcp_data is None:
         if _write_new(mcp_file, _mcp_text()):
             result.created.append(".mcp.json")
         else:

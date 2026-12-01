@@ -92,6 +92,7 @@ from arr.skills import (
     check_research_skills,
     discover_skills,
     install_start_skills,
+    internal_link_target,
     read_text_file,
     skills_for_user_agent,
     start_skills_message,
@@ -569,8 +570,18 @@ class CatalogArea:
         has_block = False
         claude_problem = None
         lone: ContextIssue | None = None
-        too_large = claude.is_file() and claude.stat().st_size > MAX_SKILL_FILE_BYTES
-        if too_large:  # the same limit as the tab: no reading, no scan
+        link_out = claude.is_symlink() and (
+            internal_link_target(claude, os.path.realpath(folder)) is None
+        )
+        too_large = (
+            not link_out and claude.is_file() and claude.stat().st_size > MAX_SKILL_FILE_BYTES
+        )
+        if link_out:  # arr neither reads nor writes there („Reparieren“ skips it)
+            claude_problem = (
+                "Sie ist ein Verweis aus dem Projektordner hinaus oder ins Leere; arr prüft und "
+                "ändert sie nicht. Ersetze den Verweis durch eine Datei im Projekt."
+            )
+        elif too_large:  # the same limit as the tab: no reading, no scan
             claude_problem = (
                 f"Sie ist größer als {MAX_SKILL_FILE_BYTES // 1024} KB; arr prüft sie nicht. "
                 "Kürze sie im Editor deiner Wahl."
