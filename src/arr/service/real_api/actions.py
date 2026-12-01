@@ -610,8 +610,8 @@ class _StartArea:
                 issue(mask_field(found.path), found.message)
         except _NoProfile:
             issue("auth", NO_PROFILE.message)
-        except ArrError as exc:
-            issue("", exc.message)
+        except ArrError as exc:  # e.g. the Not-Aus of the agent's profile (`refuse_disabled`)
+            issue("auth" if exc.message.startswith("Das Profil „") else "", exc.message)
         if issues:
             return ActionStartPreview(issues=issues), None
         agent = launch.resolved.agents[0]

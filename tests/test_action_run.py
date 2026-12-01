@@ -18,7 +18,6 @@ from run_kit import make_workfolder, room, turns, write_profiles
 
 from arr.models import RunStatus
 from arr.runs.phases.view import render_assignment
-from arr.submissions.formats import VERDICTS
 from arr.service.api_models import (
     ActionInput,
     ActionStartRequest,
@@ -27,6 +26,7 @@ from arr.service.api_models import (
     InputKind,
     StartFolder,
 )
+from arr.submissions.formats import VERDICTS
 
 ACTION = """---
 name: pruefen
@@ -39,8 +39,15 @@ Prüfe den Beweis in den Eingaben Schritt für Schritt.
 """
 VERDICT = VERDICTS[-1]
 HAND_IN = turns(
-    [room("submit", status="done", summary="Lücke in Schritt 2.", body="Schritt 2 fehlt.",
-          fields={"verdict": VERDICT, "objections": [{"text": "Schritt 2 fehlt."}]})]
+    [
+        room(
+            "submit",
+            status="done",
+            summary="Lücke in Schritt 2.",
+            body="Schritt 2 fehlt.",
+            fields={"verdict": VERDICT, "objections": [{"text": "Schritt 2 fehlt."}]},
+        )
+    ]
 )
 PROJECT_MD = """# Projekt demo
 
@@ -57,6 +64,12 @@ Notation: n ist ungerade.
 
 @pytest.fixture
 def wf(tmp_path: Path, arr_home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    return action_workfolder(tmp_path, arr_home, monkeypatch)
+
+
+def action_workfolder(tmp_path: Path, arr_home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The workfolder of the service tests with the action `pruefen` and a project
+    `CLAUDE.md` holding a section of arr."""
     arr_home.mkdir(parents=True, exist_ok=True)
     write_profiles(arr_home, {"fake-auth": "claude_oauth"})
     monkeypatch.setattr("arr.auth._keyring_get", lambda service, account: None)
@@ -106,8 +119,10 @@ async def test_the_preview_has_no_effect_and_the_start_does_what_it_named(wf: Pa
         (p.target, p.source) for p in preview.inputs
     ]
     work = run_dir / "agents" / "solver" / "work"
-    assert (work / "inputs" / "01-file-notes.md" / "notes.md").read_text("utf-8").startswith(
-        "# Notizen"
+    assert (
+        (work / "inputs" / "01-file-notes.md" / "notes.md")
+        .read_text("utf-8")
+        .startswith("# Notizen")
     )
     assert preview.run_name == "pruefen · demo"
     await api.close()
@@ -228,6 +243,9 @@ async def test_a_project_start_folder_is_the_copy_with_arrs_text_and_inputs(wf: 
         assert "Wir zeigen Lemma A" not in text and "Werkzeuge von arr" not in text
         assert "Kopie** des Projekts „demo“" in text
     assert (work / "inputs" / "01-file-check.py" / "check.py").is_file()
+    diff = run_dir / "agents" / "solver" / "changes.diff"
+    assert diff.is_file() and "inputs/" not in diff.read_text("utf-8")
+    assert "CLAUDE.md" not in diff.read_text("utf-8")
     await api.close()
 
 
@@ -269,3 +287,30 @@ async def test_a_mark_without_partner_is_a_problem_at_its_field_and_no_start(wf:
     # without project knowledge the broken mark does not matter: arr never reads it
     assert (await api.preview_action_start(request())).ok
     await api.close()
+
+
+# --- the sample service (contract for the mask) --------------------------------------------------
+
+
+async def test_the_sample_service_starts_a_sample_run_or_names_the_problems() -> None:
+    from arr.service.mock_api import MockApi
+
+    api = MockApi()
+    actions = [a for a in await api.list_actions() if a.valid]
+    projects = await api.list_projects()
+    req = ActionStartRequest(
+        action=actions[0].name,
+        project=projects[0].name,
+        model="claude-sonnet-5-5",
+        auth=next(
+            p.name
+            for p in await api.list_profiles()
+            if p.provider.value == "claude" and not p.disabled
+        ),
+    )
+    assert (await api.preview_action_start(req)).ok
+    started = await api.start_action_run(req)
+    assert started.run_id
+    with pytest.raises(ApiException) as error:
+        await api.start_action_run(req.model_copy(update={"project": "gibt-es-nicht"}))
+    assert [i.path for i in error.value.error.issues] == ["project"]
