@@ -109,6 +109,7 @@ from arr.service.real_api.catalog import CatalogArea
 from arr.service.real_api.live import LiveArea
 from arr.service.real_api.profile_usage import ProfileUsageArea
 from arr.service.real_api.profiles import ProfilesArea
+from arr.service.real_api.projects import ProjectsArea
 from arr.service.real_api.run_starts import RunStartsArea
 from arr.service.real_api.runs import RunsArea
 from arr.service.real_api.setup import SetupArea
@@ -151,6 +152,7 @@ class RealApi:
         self.catalog = CatalogArea(self.state)
         self.approvals = ApprovalsArea(self.state)
         self.setup = SetupArea(self.state)
+        self.projects = ProjectsArea(self.state)
         self.profiles = ProfilesArea(self.state)
         self.usage = UsageArea(self.state)
         self.storage = StorageArea(self.state)
@@ -396,40 +398,34 @@ class RealApi:
     async def setup_project(self, name: str) -> ProjectSetupResult:
         return await self.setup.setup_project(name)
 
-    # The project prototype (W4c-02) runs only on the sample data (`arr gui --mock`); the
-    # service opens nothing and writes nothing into project folders until it is built for real.
-
-    @staticmethod
-    def _project_prototype() -> ApiException:
-        return ApiException.of(
-            ErrorCode.NOT_ALLOWED,
-            "Das kommt im nächsten Schritt: VS Code, CLAUDE.md und Skills je Projekt gibt es "
-            "bisher nur im Prototyp mit Beispieldaten.",
-        )
+    # projects (W4c-06, `projects.py`): CLAUDE.md with arr's blocks, skills, opening folders
 
     async def get_project_context(self, name: str) -> ProjectContext:
-        raise self._project_prototype()
+        return await self.projects.get_project_context(name)
 
     async def save_project_context(
         self, name: str, request: SaveProjectContextRequest
     ) -> ProjectContext:
-        raise self._project_prototype()
+        return await self.projects.save_project_context(name, request)
 
     async def set_project_block(
         self, name: str, kind: str, request: SetContextBlockRequest
     ) -> ProjectContext:
-        raise self._project_prototype()
+        return await self.projects.set_project_block(name, kind, request)
 
     async def get_project_skills(self, name: str) -> ProjectSkills:
-        raise self._project_prototype()
+        return await self.projects.get_project_skills(name)
 
     async def set_project_skills(
         self, name: str, request: SetProjectSkillsRequest
     ) -> ProjectSkills:
-        raise self._project_prototype()
+        return await self.projects.set_project_skills(name, request)
 
     async def open_project_in_vscode(self, name: str) -> OpenFolderResult:
-        raise self._project_prototype()
+        return await self.projects.open_project_in_vscode(name)
+
+    async def open_project_folder(self, name: str) -> OpenFolderResult:
+        return await self.projects.open_project_folder(name)
 
     async def get_app_settings(self) -> AppSettings:
         return await self.setup.get_app_settings()
@@ -517,6 +513,5 @@ ACTIONS_NOT_HERE = (
 
 
 def _actions_not_here() -> Exception:
-    from arr.service.api_models import ApiException, ErrorCode
 
     return ApiException.of(ErrorCode.NOT_ALLOWED, ACTIONS_NOT_HERE)

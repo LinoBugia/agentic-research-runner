@@ -2,10 +2,9 @@
 project, „In VS Code öffnen“. `MockApi` hands its calls to `ProjectsProto`; nothing here
 touches the disk or starts a program.
 
-The text functions (`insert_block`, `remove_block`, `context_issues`) are pure and meant to
-serve the real service later. arr's sections of a CLAUDE.md are marked blocks
-`<!-- arr:KIND -->…<!-- /arr:KIND -->` (docs/11 §3.4); `BLOCK_KINDS` lists the kinds with
-title and text, so more can follow (MCP tools, skills). Today there is one: `user-agent`.
+The block kinds and text functions live in the core (`arr.project_context`, W4c-06); this module
+uses them, so the logic stands once. In the sample data a CLAUDE.md without the arr block counts
+as off on purpose (the real service stores that in `project.yaml`).
 
 Sample states follow the position of a project in the list, not its name (the four data sets
 have different names): the first has the arr block and all skills, the second no arr block
@@ -17,6 +16,17 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from arr.errors import ArrError
+from arr.project_context import (
+    BLOCK_KINDS,
+    BLOCKS,
+    USER_AGENT_BLOCK,
+    block_changed,
+    context_issues,
+    has_block,
+    insert_block,
+    marks,
+    remove_block,
+)
 from arr.service.api_models import (
     Action,
     ApiException,
@@ -37,104 +47,13 @@ from arr.service.api_models import (
 )
 from arr.service.real_api.skill_files import version_of
 from arr.skills import MAX_SKILL_FILE_BYTES
-from arr.workfolder import USER_AGENT_BLOCK, block_span, read_template, replace_block
+
+__all__ = ["BLOCKS", "context_issues", "has_block", "insert_block", "remove_block"]
 
 Audience = Literal["user", "research", "both"]
-
-
-@dataclass(frozen=True)
-class BlockKind:
-    """One kind of section arr inserts into a project's CLAUDE.md."""
-
-    kind: str
-    title: str
-    description: str
-    off_hint: str
-    text: str  # the block as arr inserts it, marks included
-
-
-def marks(kind: str) -> tuple[str, str]:
-    """Opening and closing mark of a block (as `arr.workfolder` writes them)."""
-    return f"<!-- arr:{kind} -->", f"<!-- /arr:{kind} -->"
-
-
-def _template_block(kind: str) -> str:
-    template = read_template("project", "CLAUDE.md")
-    span = block_span(template, kind)
-    assert span is not None, f"template without {kind} block"
-    return template[span[0] : span[1]]
-
-
-BLOCK_KINDS: list[BlockKind] = [
-    BlockKind(
-        kind=USER_AGENT_BLOCK,
-        title="Arbeiten mit arr",
-        description="Hinweise für Claude Code: wie es Runs anlegt, auf deine Freigabe wartet "
-        "und Ergebnisse liest.",
-        off_hint="Aus: Claude Code kennt in diesem Projekt die Hinweise zu arr nicht. Das zählt "
-        "nicht als unvollständig, und „Reparieren“ fügt den Block nicht wieder ein.",
-        text=_template_block(USER_AGENT_BLOCK),
-    ),
-]
-BLOCKS = {b.kind: b for b in BLOCK_KINDS}
 ARR_SKILL = "arr"
 ARR_REASON = "Pflicht: Über diesen Skill arbeitet Claude Code mit arr."
 ALL_REASON = "„Alle Skills“ ist gewählt."
-
-
-# --- pure text functions --------------------------------------------------------------------
-
-
-def context_issues(text: str) -> list[ContextIssue]:
-    """Marks without their partner, with the line of the lone mark and a German sentence."""
-    issues = []
-    for kind in BLOCKS:
-        try:
-            block_span(text, kind)
-        except ArrError as exc:
-            opening, closing = marks(kind)
-            at = text.find(opening)
-            if at < 0:
-                at = text.find(closing)
-            line = text.count("\n", 0, max(at, 0)) + 1
-            issues.append(ContextIssue(kind=kind, line=line, message=str(exc)))
-    return issues
-
-
-def has_block(text: str, kind: str) -> bool:
-    """Whether the text holds a complete block of this kind (False for a lone mark)."""
-    try:
-        return block_span(text, kind) is not None
-    except ArrError:
-        return False
-
-
-def insert_block(text: str, kind: str) -> str:
-    """Append arr's block of this kind at the end; a text that has it stays the same."""
-    if has_block(text, kind):
-        return text
-    return replace_block(text, kind, BLOCKS[kind].text)
-
-
-def remove_block(text: str, kind: str) -> str:
-    """Take every block of this kind out (as `replace_block` keeps only one); the text around
-    stays as it is, up to blank lines at the seams."""
-    while (span := block_span(text, kind)) is not None:
-        text = _cut(text, span)
-    return text
-
-
-def _cut(text: str, span: tuple[int, int]) -> str:
-    head, tail = text[: span[0]], text[span[1] :]
-    cut = head.rstrip(" \t")
-    if not cut or cut.endswith("\n"):
-        head = cut  # spaces in front of the mark on its own line
-    head, tail = head.rstrip("\n"), tail.lstrip("\n")
-    if head and tail:
-        return f"{head}\n\n{tail}"
-    if head:
-        return head + "\n"
-    return tail
 
 
 # --- sample data ----------------------------------------------------------------------------
@@ -221,10 +140,14 @@ class ProjectsProto:
                     description=b.description,
                     off_hint=b.off_hint,
                     present=has_block(content, b.kind),
+                    changed=block_changed(content, b.kind),
                 )
                 for b in BLOCK_KINDS
             ],
-            issues=context_issues(content),
+            issues=[
+                ContextIssue(kind=i.kind, line=i.line, message=i.message)
+                for i in context_issues(content)
+            ],
         )
 
     def _current(self, project: ProjectInfo, projects: list[ProjectInfo], version: str) -> _Entry:
@@ -271,10 +194,13 @@ class ProjectsProto:
                 f"Zeile {lone[0].line}: {lone[0].message} Erst dann lässt sich der Abschnitt "
                 "ein- oder ausschalten.",
             )
-        if request.present:
-            entry.content = insert_block(entry.content, kind)
-        else:
-            entry.content = remove_block(entry.content, kind)
+        try:
+            if request.present:
+                entry.content = insert_block(entry.content, kind)
+            else:
+                entry.content = remove_block(entry.content, kind)
+        except ArrError as exc:  # never silent, never a traceback
+            raise ApiException.of(ErrorCode.INVALID, exc.message) from None
         return self.context(project, projects)
 
     def setup_refusal(self, project: ProjectInfo, projects: list[ProjectInfo]) -> str | None:
@@ -369,4 +295,11 @@ class ProjectsProto:
             path=project.path,
             opened=False,
             message=f"In VS Code öffnen kommt mit der fertigen App. Pfad: {project.path}",
+        )
+
+    def open_folder(self, project: ProjectInfo) -> OpenFolderResult:
+        return OpenFolderResult(
+            path=project.path,
+            opened=False,
+            message=f"Im Finder öffnen kommt mit der fertigen App. Pfad: {project.path}",
         )

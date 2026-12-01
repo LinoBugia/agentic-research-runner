@@ -25,6 +25,7 @@ from ruamel.yaml.comments import CommentedMap
 
 from arr.errors import ArrError
 from arr.models import ProjectSettings, WorkfolderSettings
+from arr.project_context import has_block, insert_block
 from arr.resolve import load_yaml_model
 from arr.skills import (
     ARR_SKILL,
@@ -266,6 +267,61 @@ def load_project_settings(project: str | Path) -> ProjectSettings:
     return _load_settings(file, ProjectSettings)
 
 
+def update_project_settings(project: str | Path, edit: Callable[[Any], None]) -> ProjectSettings:
+    """Change `<project>/project.yaml` with `edit` on its round-trip data (like
+    `update_settings_file`): comments and other keys stay, the result is validated before it
+    replaces the file atomically. A missing file starts from the template. A link is not
+    followed and an invalid file is not overwritten (`ArrError` with a hint).
+    """
+    path = Path(project) / PROJECT_SETTINGS_FILE
+    if path.is_symlink():
+        raise ArrError(
+            f"{path} ist ein Verweis auf eine andere Datei; arr schreibt nicht durch Verweise. "
+            "Ersetze ihn durch eine echte Datei."
+        )
+    if path.exists():
+        try:
+            load_project_settings(project)
+        except ArrError as exc:
+            raise ArrError(
+                f"Die project.yaml ist ungültig, deshalb ändert arr sie nicht: {exc.message} "
+                "Korrigiere sie im Editor und versuche es erneut."
+            ) from None
+        if not os.access(path, os.W_OK):
+            raise ArrError(
+                f"Die Datei {path} ist schreibgeschützt, deshalb ändert arr sie nicht. Hebe den "
+                "Schreibschutz auf und versuche es erneut."
+            )
+        text = path.read_text(encoding="utf-8")
+    else:
+        text = read_template("project", "project.yaml")
+    yaml = YAML(typ="rt")
+    yaml.preserve_quotes = True
+    yaml.width = 4096
+    yaml.indent(mapping=2, sequence=4, offset=2)
+    data = yaml.load(text)
+    if data is None:
+        data = CommentedMap()
+    edit(data)
+    buffer = io.StringIO()
+    yaml.dump(data, buffer)
+    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        temp.write_text(buffer.getvalue(), encoding="utf-8")
+        if path.exists():
+            shutil.copymode(path, temp)
+        settings = load_yaml_model(temp, ProjectSettings, source=str(path))
+        os.replace(temp, path)
+    except OSError as exc:
+        raise ArrError(
+            f"Die Datei {path} ließ sich nicht schreiben ({os_reason(exc)}). Prüfe die Rechte "
+            "des Ordners."
+        ) from None
+    finally:
+        temp.unlink(missing_ok=True)
+    return settings
+
+
 def project_dir(workfolder: str | Path, name: str) -> Path:
     """Return the folder of an existing project; raise `ArrError` for odd or unknown names."""
     if not name or name.startswith(".") or "/" in name or "\\" in name or name != name.strip():
@@ -430,7 +486,7 @@ def setup_project(
     """Bring a project folder up to the arr template without overwriting anything of yours.
 
     - `CLAUDE.md`: created from the template; an existing one gets the `arr:user-agent` block
-      appended if it has none.
+      appended if it has none, unless `project.yaml` lists it in `context_blocks_off`.
     - `.mcp.json`: created; an existing one gets the `arr` server added, other servers stay.
     - `project.yaml`, `AGENTS.md` (a pointer to `CLAUDE.md`): created if missing, else left alone.
     - `.claude/skills/`: relative symlinks to the workfolder skills offered to the user agent.
@@ -477,9 +533,13 @@ def setup_project(
             result.created.append("CLAUDE.md")
         else:
             result.skipped.append("CLAUDE.md")
+    elif USER_AGENT_BLOCK in settings.context_blocks_off and not has_block(
+        claude_text, USER_AGENT_BLOCK
+    ):
+        result.skipped.append("CLAUDE.md")  # switched off on purpose (project.yaml)
     elif block_span(claude_text, USER_AGENT_BLOCK) is None:
-        block = _template_block(claude_template, USER_AGENT_BLOCK)
-        claude_file.write_text(replace_block(claude_text, USER_AGENT_BLOCK, block), "utf-8")
+        # keeps `\r\n` line ends; the block is the template's
+        claude_file.write_text(insert_block(claude_text, USER_AGENT_BLOCK), "utf-8", newline="")
         result.updated.append("CLAUDE.md")
     else:
         result.skipped.append("CLAUDE.md")

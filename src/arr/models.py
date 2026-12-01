@@ -1524,6 +1524,11 @@ class ProjectSettings(StrictModel):
     skills: Literal["all"] | list[str] = "all"
     copy_exclude: list[str] = Field(default_factory=list)
     read_dirs: list[ReadDir] = Field(default_factory=list)
+    context_blocks_off: list[str] = Field(
+        default_factory=list,
+        description="arr blocks of the CLAUDE.md switched off on purpose, e.g. [user-agent]; "
+        "`setup_project` does not put them back",
+    )
 
     @field_validator("skills", mode="before")
     @classmethod

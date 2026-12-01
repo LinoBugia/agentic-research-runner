@@ -6,10 +6,10 @@ latest runs, folders, size. Dialogs „Neues Projekt“ (folder name with live p
 files arr creates) and „Vorhandenen Ordner einrichten“ (arr adds only missing arr files, G8).
 `/projekte/<name>` opens a project with the focus on its title; `?neu=1` opens „Neues Projekt“.
 
-Prototype W4c-02 (sample data only, docs/11 §3.5, Z4): „In VS Code öffnen“ beside the Finder
-button, the tabs „CLAUDE.md“ (`?ansicht=claude-md`, editor with `&bearbeiten=1`; arr's blocks
-with a checkbox each) and „Skills“ (`?ansicht=skills`, skills for Claude Code). The service
-answers these with `not_allowed`: the page then shows the three parts locked with a sentence.
+Per project (W4c-02 prototype, W4c-06 real): „In VS Code öffnen“ beside „Im Finder öffnen“,
+the tabs „CLAUDE.md“ (`?ansicht=claude-md`, editor with `&bearbeiten=1`; arr's blocks with a
+checkbox each) and „Skills“ (`?ansicht=skills`, skills for Claude Code). With sample data the
+mock answers them; at the service they write to the project folder and open the folder.
 """
 
 import re
@@ -22,7 +22,6 @@ from arr.service.api_models import (
     Action,
     ApiException,
     CreateProjectRequest,
-    ErrorCode,
     LiveEvent,
     ProjectCheck,
     ProjectContext,
@@ -57,16 +56,11 @@ NEW_FILES += "Ordner notes/, tex/, code/, results/"
 OK = Status("st-ok", "check", "eingerichtet")
 INCOMPLETE = Status("st-warn", "warning", "unvollständig")
 VIEWS = {"claude-md": "CLAUDE.md", "skills": "Skills"}
-"""Tabs of the prototype (W4c-02), `?ansicht=`."""
-NOT_YET = "Kommt im nächsten Schritt."
-NOT_YET_NOTE = (
-    "„In VS Code öffnen“, die CLAUDE.md und die Skills je Projekt kommen im nächsten Schritt; "
-    "bisher gibt es sie nur im Prototyp mit Beispieldaten."
-)
+"""Tabs of a project beside „Übersicht“ and „Runs“, `?ansicht=`."""
 
 
 def opens_editor(action: Action) -> bool:
-    """Whether a check's action leads into the CLAUDE.md editor of the prototype (a link);
+    """Whether a check's action leads into the CLAUDE.md editor (a link, for a lone mark);
     every other action, e.g. „Reparieren“ of the service, stays a button that repairs."""
     url = action.url
     return url.startswith("/projekte/") and "ansicht=claude-md" in url and "bearbeiten=1" in url
@@ -203,7 +197,7 @@ class ProjektePage:
         # without the folder only what arr keeps itself is readable: the runs (G4)
         missing = any(c.key == "folder" and not c.ok for c in project.checks)
         locked = "Der Ordner fehlt. Suche ihn zuerst mit „Ordner suchen“."
-        context, not_yet = await self._probe(project, missing)
+        context = None if missing else await self._probe(project)
         with box, ui.element("div").classes("card"):
             with ui.element("div").classes("card-head"):
                 raw(
@@ -215,23 +209,22 @@ class ProjektePage:
                 with ui.element("div").classes("actions"):
                     finder = button(
                         "Im Finder öffnen",
-                        lambda: self.frame.toast(
-                            f"Im Finder öffnen kommt mit der fertigen App. Pfad: {project.path}"
-                        ),
+                        lambda: self._open(project.name, "finder"),
                         classes="btn btn-sm",
                     )
+                    finder.mark("open-finder")
                     if missing:
                         set_disabled(finder, True)
                         finder.props(f'title="{esc(locked)}"')
                     vscode = button(
                         "In VS Code öffnen",
-                        lambda: self._open_vscode(project.name),
+                        lambda: self._open(project.name, "vscode"),
                         classes="btn btn-sm",
                     )
                     vscode.mark("open-vscode")
-                    if missing or not_yet:
+                    if missing:
                         set_disabled(vscode, True)
-                        vscode.props(f'title="{esc(locked if missing else NOT_YET)}"')
+                        vscode.props(f'title="{esc(locked)}"')
                     raw(
                         f'<button type="button" class="btn btn-sm" data-copy="{esc(project.path)}"'
                         f' aria-label="Pfad von {esc(project.name)} kopieren">Pfad kopieren'
@@ -252,10 +245,8 @@ class ProjektePage:
                             "Projekt</a>",
                             tag="span",
                         )
-            view = "" if not_yet else self.view
-            raw(self._tabs_html(project, view, not_yet))
-            if not_yet:
-                raw(f'<p class="small muted proto-note" data-proto-locked>{esc(NOT_YET_NOTE)}</p>')
+            view = self.view
+            raw(self._tabs_html(project, view))
             if view:
                 await self._render_view(project, view, context, missing)
                 return
@@ -291,18 +282,14 @@ class ProjektePage:
                         f"{esc(fmt.when(project.modified_at, now))}</div>"
                     )
 
-    # --- prototype W4c-02: VS Code, CLAUDE.md, skills -------------------------------------------
+    # --- VS Code, Finder, CLAUDE.md, skills (W4c-02, W4c-06) --------------------------------------
 
-    async def _probe(
-        self, project: ProjectInfo, missing: bool
-    ) -> tuple[ProjectContext | None, bool]:
-        """The CLAUDE.md of the project, and whether the prototype's parts are not there yet
-        (the service answers `not_allowed`: locked with a sentence, no error banner). Asked
-        also when the folder is missing, so the service shows every project the same way."""
+    async def _probe(self, project: ProjectInfo) -> ProjectContext | None:
+        """The CLAUDE.md of the project; None if it cannot be read (the tab says why)."""
         try:
-            return await self.api.get_project_context(project.name), False
-        except ApiException as exc:
-            return None, exc.error.code is ErrorCode.NOT_ALLOWED
+            return await self.api.get_project_context(project.name)
+        except ApiException:
+            return None
 
     def _href(self, name: str, view: str = "", *, edit: bool = False) -> str:
         query = [f"ansicht={view}"] if view else []
@@ -312,23 +299,17 @@ class ProjektePage:
             query.append(f"zustand={self.zustand}")
         return f"/projekte/{name}" + (f"?{'&'.join(query)}" if query else "")
 
-    def _tabs_html(self, project: ProjectInfo, view: str, not_yet: bool) -> str:
+    def _tabs_html(self, project: ProjectInfo, view: str) -> str:
         current = ' class="active" aria-current="page"'
         tabs = [
             f'<a{current if not view else ""} href="{esc(self._href(project.name))}">Übersicht</a>'
         ]
         for key, label in VIEWS.items():
-            if not_yet:
-                tabs.append(
-                    f'<span class="tab-off" aria-disabled="true" title="{esc(NOT_YET)}">'
-                    f"{esc(label)}</span>"
-                )
-            else:
-                href = esc(self._href(project.name, key))
-                tabs.append(
-                    f'<a{current if view == key else ""} href="{href}" data-tab="{key}">'
-                    f"{esc(label)}</a>"
-                )
+            href = esc(self._href(project.name, key))
+            tabs.append(
+                f'<a{current if view == key else ""} href="{href}" data-tab="{key}">'
+                f"{esc(label)}</a>"
+            )
         tabs.append(
             f'<a href="/runs?projekt={esc(project.name)}">Runs <span class="n">'
             f"{project.runs.total}</span></a>"
@@ -361,9 +342,13 @@ class ProjektePage:
         )
         await panel.build(context)
 
-    async def _open_vscode(self, name: str) -> None:
+    async def _open(self, name: str, app: str) -> None:
+        """„Im Finder öffnen“ / „In VS Code öffnen“; the service takes the path from the name."""
         try:
-            result = await self.api.open_project_in_vscode(name)
+            if app == "vscode":
+                result = await self.api.open_project_in_vscode(name)
+            else:
+                result = await self.api.open_project_folder(name)
         except ApiException as exc:
             self.frame.toast(exc.error.message, error=True)
             return

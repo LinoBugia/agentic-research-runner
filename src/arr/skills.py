@@ -392,7 +392,8 @@ def skills_for_user_agent(catalog: SkillCatalog, project: ProjectSettings) -> li
     """Skills offered to the user agent in a project, sorted by name.
 
     All skills with audience `user` or `both`, restricted by `project.yaml skills` if that is a
-    list. Raises `ConfigError` (path `skills[<i>]`) for listed names that are unknown or
+    list; the skill `arr` is always offered (also when a list leaves it out). Raises
+    `ConfigError` (path `skills[<i>]`) for listed names that are unknown or
     meant for research agents only.
     """
     if project.skills == "all":
@@ -418,6 +419,9 @@ def skills_for_user_agent(catalog: SkillCatalog, project: ProjectSettings) -> li
         chosen[name] = skill
     if issues:
         raise ConfigError(issues, source="project.yaml")
+    arr = catalog.skills.get(ARR_SKILL)
+    if arr is not None and arr.for_user_agent:
+        chosen.setdefault(ARR_SKILL, arr)  # required in every project, also without listing it
     return sorted(chosen.values(), key=lambda s: s.name)
 
 

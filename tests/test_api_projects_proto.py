@@ -13,9 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from service_kit import make_workfolder
 
-from arr.service.api_client import ApiClient
 from arr.service.api_models import (
     ApiException,
     ErrorCode,
@@ -31,7 +29,6 @@ from arr.service.mock_projects import (
     insert_block,
     remove_block,
 )
-from arr.service.real_api import RealApi
 from arr.workfolder import USER_AGENT_BLOCK
 
 KIND = USER_AGENT_BLOCK
@@ -382,43 +379,3 @@ async def test_the_prototype_writes_nothing_and_starts_nothing(tmp_path: Path) -
         proc = await asyncio.create_subprocess_exec(sys.executable, "-c", "pass")
         await proc.wait()
     assert any(e == "open" for e, _ in probe) and any(e == "subprocess.Popen" for e, _ in probe)
-
-
-# --- A7: the service refuses the new methods with one sentence ---------------------------------
-
-
-@pytest.fixture
-def wf(tmp_path: Path, arr_home: Path) -> Path:
-    arr_home.mkdir(parents=True, exist_ok=True)
-    return make_workfolder(tmp_path)
-
-
-def snapshot(root: Path) -> dict[str, tuple[int, int]]:
-    """Size and modification time of every file below `root` (order-free)."""
-    return {
-        str(p.relative_to(root)): (p.stat().st_size, p.stat().st_mtime_ns)
-        for p in root.rglob("*")
-        if p.is_file()
-    }
-
-
-async def test_the_real_service_answers_not_allowed(wf: Path) -> None:
-    api = RealApi(wf, base_url="http://test")
-    assert isinstance(api, ApiClient)
-    before = snapshot(wf)
-    calls = [
-        api.get_project_context("demo"),
-        api.save_project_context("demo", SaveProjectContextRequest(content="x", version="v")),
-        api.set_project_block("demo", KIND, SetContextBlockRequest(present=False, version="v")),
-        api.get_project_skills("demo"),
-        api.set_project_skills("demo", SetProjectSkillsRequest(mode="all")),
-        api.open_project_in_vscode("demo"),
-    ]
-    with disk_and_processes() as seen:
-        for call in calls:
-            with pytest.raises(ApiException) as caught:
-                await call
-            assert caught.value.error.code is ErrorCode.NOT_ALLOWED
-            assert "nächsten Schritt" in caught.value.error.message
-    assert seen == []
-    assert snapshot(wf) == before  # nothing in the workfolder changed

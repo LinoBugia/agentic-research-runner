@@ -241,7 +241,8 @@ def test_setup_project_keeps_existing_content(workfolder: Path) -> None:
     assert mcp["mcpServers"]["arr"]["args"] == ["mcp"]
     assert mcp["extra"] == 1
     assert (project / "AGENTS.md").read_text(encoding="utf-8") == "Eigene Hinweise\n"
-    assert result.skill_links == ["sympy-check"], "project.yaml restricts the skills"
+    # project.yaml restricts the skills; `arr` is always there (W4c-06)
+    assert result.skill_links == ["arr", "sympy-check"]
 
 
 def test_setup_project_is_idempotent(workfolder: Path) -> None:

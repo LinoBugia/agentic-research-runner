@@ -1611,8 +1611,8 @@ class ProjectInfo(ApiModel):
     read_dirs: list[str] = Field(default_factory=list)
 
 
-# Project prototype (W4c-02, docs/11 §3.4, §3.5): CLAUDE.md with arr's blocks, skills per
-# project, „In VS Code öffnen“. Only the mock implements it; the service answers `not_allowed`.
+# Projects (W4c-02 prototype, W4c-06 real; docs/11 §3.4, §3.5): CLAUDE.md with arr's blocks,
+# skills per project, „In VS Code öffnen“ and „Im Finder öffnen“.
 #
 #     GET  /api/projects/{name}/context              ProjectContext   [get_project_context]
 #     PUT  /api/projects/{name}/context              SaveProjectContextRequest → ProjectContext
@@ -1623,6 +1623,7 @@ class ProjectInfo(ApiModel):
 #     PUT  /api/projects/{name}/skills               SetProjectSkillsRequest → ProjectSkills
 #                                                                     [set_project_skills]
 #     POST /api/projects/{name}/open/vscode          OpenFolderResult [open_project_in_vscode]
+#     POST /api/projects/{name}/open/finder          OpenFolderResult [open_project_folder]
 
 
 class ContextBlock(ApiModel):
@@ -1635,6 +1636,9 @@ class ContextBlock(ApiModel):
     description: str = Field(description="One sentence: what the block holds")
     off_hint: str = Field(description="What it means when the block is off")
     present: bool
+    changed: bool = Field(
+        default=False, description="Differs from arr's text: switching it off loses the changes"
+    )
 
 
 class ContextIssue(ApiModel):
@@ -1660,6 +1664,9 @@ class ProjectContext(ApiModel):
     size: int = Field(ge=0)
     blocks: list[ContextBlock] = Field(default_factory=list)
     issues: list[ContextIssue] = Field(default_factory=list)
+    missing: bool = Field(
+        default=False, description="There is no CLAUDE.md; „Reparieren“ creates it"
+    )
 
 
 class SaveProjectContextRequest(ApiModel):

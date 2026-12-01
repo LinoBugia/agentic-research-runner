@@ -24,9 +24,8 @@ INTRO = (
     "Code; Skills nur für Research-Agenten erscheinen hier nicht."
 )
 EFFECT = (
-    "Im Prototyp ändern sich nur die Beispieldaten. In der fertigen App schreibt arr die Wahl in "
-    "die project.yaml und setzt die Verweise unter .claude/skills/ neu; sie gilt ab der nächsten "
-    "Sitzung von Claude Code."
+    "arr schreibt die Wahl in die project.yaml und setzt die Verweise unter .claude/skills/ neu; "
+    "sie gilt ab der nächsten Sitzung von Claude Code."
 )
 
 
@@ -100,16 +99,14 @@ class ProjectSkillsPanel:
         with self.list_box:
             for skill in data.skills:
                 with ui.element("label").classes("pskill" + (" locked" if skill.locked else "")):
-                    box = ui.element("input").props(
-                        f'type="checkbox" data-skill="{esc(skill.name)}"'
-                    )
+                    box = ui.element("input").props('type="checkbox"')
+                    box._props["data-skill"] = skill.name  # a value, not the props string
                     box.mark(f"pskill-{skill.name}")
                     if skill.active:
                         box.props("checked")
                     if skill.locked:
-                        box.props(
-                            f'disabled aria-disabled="true" title="{esc(skill.reason or "")}"'
-                        )
+                        box.props('disabled aria-disabled="true"')
+                        box._props["title"] = skill.reason or ""
                     else:
                         on_value(
                             box,
