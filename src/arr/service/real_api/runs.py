@@ -1329,6 +1329,7 @@ class RunsArea:
                 params=params,
                 profiles=self._profiles(),
                 source="Neuer Run",
+                action_start=form,
             )
 
         try:

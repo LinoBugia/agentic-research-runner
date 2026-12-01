@@ -20,7 +20,7 @@ from test_action_run import HAND_IN, action_workfolder, request
 from arr.models import RunInput, WorkspaceMode
 from arr.permissions.policy import RunPaths, profile_for
 from arr.runs.launch import plan_run_input
-from arr.runs.phases.view import render_assignment
+from arr.runs.phases.view import ACTION_RUN, render_assignment
 from arr.runs.prepare import prepare_run
 from arr.service.api_models import ApiException, ErrorCode, Provider
 from arr.service.real_api.runs import form_input
@@ -80,17 +80,55 @@ def test_runs_with_and_without_a_skill_are_as_before(wf: Path) -> None:
         assert (meta["action"], meta["inputs"]) == (None, [])
         assert not (run.run_dir / "inputs").exists() and not (run.run_dir / "action").exists()
     out["package"] = render_assignment(PACKAGE)
+    out["package-same-texts"] = render_assignment({**PACKAGE, "task": "Zeige A."})
     assert out == json.loads(FIXTURE.read_text("utf-8"))
 
 
-def test_the_task_of_the_run_is_shown_once_only_when_it_is_the_assignment() -> None:
-    """The one change in the text of a package: an action run's assignment is the task of the
-    run (Z8), so it is not repeated. Any other text keeps „Aufgabe des Runs“."""
-    same = render_assignment({**PACKAGE, "task": "Zeige A."})
-    assert "## Aufgabe des Runs" not in same and same.count("Zeige A.") == 1
-    other = render_assignment({**PACKAGE, "task": "Zeige A. "})  # differs only in a space
-    assert other.count("## Aufgabe des Runs") == 0  # stripped: the same text
-    assert "## Aufgabe des Runs" in render_assignment({**PACKAGE, "task": "Zeige B."})
+def test_only_an_action_run_leaves_out_the_task_of_the_run() -> None:
+    """Decided by the kind of run (W4c-04.1): a package whose task equals the task of the
+    run keeps „Aufgabe des Runs“ as on `main` (in the fixed expectation); only the marker of
+    an action run leaves it out."""
+    expected = json.loads(FIXTURE.read_text("utf-8"))["package-same-texts"]
+    assert render_assignment({**PACKAGE, "task": "Zeige A."}) == expected
+    action = render_assignment({**PACKAGE, "task": "Zeige A.", "research_question": ACTION_RUN})
+    assert "## Aufgabe des Runs" not in action and action.count("Zeige A.") == 1
+
+
+FRAGE_YAML = """kind: research-group
+version: 1
+topology: phases
+params:
+  frage: { default: "x", doc: "Frage" }
+agents:
+  - id: m
+phases:
+  - name: arbeit
+    topology: solo
+    actions:
+      m: { task: tasks/x.md, submission: { format: text } }
+"""
+
+
+async def test_a_skill_whose_task_is_the_question_keeps_the_section(wf: Path) -> None:
+    """Review B3: a skill with `tasks/x.md = "{{ params.frage }}"` and the same task."""
+    from mcp_kit import group_skill, until_final
+    from run_kit import room, turns
+
+    folder = group_skill(wf, "frage", FRAGE_YAML)
+    (folder / "tasks" / "x.md").write_text("{{ params.frage }}", "utf-8")
+    hand_in = turns([room("submit", status="done", summary="ok", body="ok")])
+    api = make_api(wf, {"m": hand_in})
+    started = await api.start_run(
+        {"project": "demo", "skill": "frage", "task_md": "Wie?", "params": {"frage": "Wie?"}}
+    )
+    await until_final(api, started.run_id)
+    from arr.room.store import RoomStore
+
+    assignment = RoomStore(wf / "runs" / started.run_id).assignment("m")
+    assert assignment is not None
+    text = render_assignment(assignment.context)
+    assert "## Aufgabe des Runs" in text and text.count("Wie?") == 2
+    await api.close()
 
 
 # --- A11: the checks of start_run ----------------------------------------------------------------

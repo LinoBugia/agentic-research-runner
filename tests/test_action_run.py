@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mcp_kit import make_api, prepare_workfolder, until_final
+from mcp_kit import make_api, prepare_workfolder, until, until_final
 from run_kit import make_workfolder, room, turns, write_profiles
 
 from arr.models import RunStatus
@@ -96,9 +96,17 @@ def tree(folder: Path) -> dict[str, tuple[int, int]]:
     return out
 
 
+async def scanned(api: Any, run_id: str, wf: Path) -> RunStatus:
+    """Wait until the run is final and its secret scan is recorded (a source needs it)."""
+    status = await until_final(api, run_id)
+    log = wf / "runs" / run_id / "orchestrator.jsonl"
+    await until(lambda: '"secret_scan"' in log.read_text("utf-8"))
+    return status
+
+
 async def run_done(api: Any, req: ActionStartRequest, wf: Path) -> Path:
     started = await api.start_action_run(req)
-    assert await until_final(api, started.run_id) is RunStatus.DONE
+    assert await scanned(api, started.run_id, wf) is RunStatus.DONE
     return wf / "runs" / started.run_id
 
 

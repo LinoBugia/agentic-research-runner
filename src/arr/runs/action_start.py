@@ -31,11 +31,13 @@ function (`resolve_source`), so the preview and the start name the same pieces.
 """
 
 import contextlib
+import dataclasses
 import errno
 import json
 import os
 import re
 import stat
+import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -214,6 +216,24 @@ def _json(root_fd: int, rel: str) -> Any:
         return None
 
 
+CHANGED = "während des Kopierens verändert"
+UNREADABLE = "nicht lesbar"
+
+
+def _why(exc: OSError) -> str:
+    """Why an entry was skipped, by `errno`: no rights, or changed between look and open."""
+    if exc.errno in (errno.EACCES, errno.EPERM):
+        return UNREADABLE
+    if exc.errno in (errno.ELOOP, errno.EMLINK, errno.ENOTDIR, errno.ENOENT, errno.ENXIO):
+        return CHANGED
+    return UNREADABLE
+
+
+def _same(now: os.stat_result, before: os.stat_result, kind: Callable[[int], bool]) -> bool:
+    """The opened entry is of the kind and the very entry that was looked at."""
+    return kind(now.st_mode) and (now.st_dev, now.st_ino) == (before.st_dev, before.st_ino)
+
+
 def _kind_of(mode: int) -> str:
     if stat.S_ISLNK(mode):
         return "Link"
@@ -268,6 +288,9 @@ class _Walk:
 
     budget: _Budget
     excluded: Excluded | None
+    room: int | None = None
+    """Longest path below the input's folder a copy can have (`PATH_MAX` minus the run's
+    part, W4c-04.1); None: no check."""
     files: int = 0
     bytes: int = 0
     skipped: list[str] = field(default_factory=list)
@@ -285,6 +308,11 @@ class _Walk:
         info = _lstat(parent, name)
         if info is None:
             return
+        if self.room is not None and len(rel.encode("utf-8")) > self.room:
+            raise InputError(
+                f"„{_shown(rel, 120)}“ hat einen zu langen Pfad für eine Kopie im Run. Wähle "
+                "einen Ordner weiter unten oder kürze die Namen."
+            )
         mode = info.st_mode
         is_dir = stat.S_ISDIR(mode)
         if not is_dir and not stat.S_ISREG(mode):
@@ -307,16 +335,12 @@ class _Walk:
             )
         try:
             fd = os.open(name, _DIR_FLAGS, dir_fd=parent)
-        except OSError:
-            self.skip(rel, "während des Kopierens verändert")
+        except OSError as exc:
+            self.skip(rel, _why(exc))
             return
         try:
-            now = os.fstat(fd)
-            if not stat.S_ISDIR(now.st_mode) or (now.st_dev, now.st_ino) != (
-                info.st_dev,
-                info.st_ino,
-            ):
-                self.skip(rel, "während des Kopierens verändert")
+            if not _same(os.fstat(fd), info, stat.S_ISDIR):
+                self.skip(rel, CHANGED)
                 return
             if dest is not None:
                 os.mkdir(dest, 0o755)
@@ -330,29 +354,19 @@ class _Walk:
     def _file(
         self, parent: int, name: str, info: os.stat_result, dest: Path | None, rel: str
     ) -> None:
-        self.budget.add(info.st_size, rel)
-        if dest is None:
-            self.files += 1
-            self.bytes += info.st_size
-            return
+        """Open the file (no link followed, never blocking) also for the plan: what cannot be
+        read is named there already (W4c-04.1)."""
         try:
             fd = os.open(name, _FILE_FLAGS, dir_fd=parent)
-        except OSError:
-            self.budget.files -= 1
-            self.budget.bytes -= info.st_size
-            self.skip(rel, "während des Kopierens verändert")
+        except OSError as exc:
+            self.skip(rel, _why(exc))
             return
         try:
-            now = os.fstat(fd)
-            if not stat.S_ISREG(now.st_mode) or (now.st_dev, now.st_ino) != (
-                info.st_dev,
-                info.st_ino,
-            ):
-                self.budget.files -= 1
-                self.budget.bytes -= info.st_size
-                self.skip(rel, "während des Kopierens verändert")
+            if not _same(os.fstat(fd), info, stat.S_ISREG):
+                self.skip(rel, CHANGED)
                 return
-            written = self._write(fd, dest, rel, info.st_size)
+            self.budget.add(info.st_size, rel)
+            written = info.st_size if dest is None else self._write(fd, dest, rel, info.st_size)
         finally:
             os.close(fd)
         self.files += 1
@@ -436,6 +450,33 @@ def _project_path(raw: str | None) -> str:
     return path.as_posix()
 
 
+PROJECT_CONTEXT = "CLAUDE.md"
+CLAUDE_MD_REASON = (
+    "Die CLAUDE.md des Projekts ist keine Eingabe: Sie enthält Abschnitte von arr. Ihren Text "
+    "bekommt der Agent mit dem Schalter „Projektwissen“."
+)
+
+
+def _try_open(parent: int, name: str, is_dir: bool, rel: str) -> None:
+    """Open a chosen file or folder once, without following a link and without blocking:
+    one arr cannot read is a problem of the plan, not a silent gap at the start."""
+    if not is_dir:
+        with contextlib.suppress(OSError):
+            mode = os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode
+            if not stat.S_ISREG(mode):
+                return  # a FIFO or device is refused by the caller, never opened
+    try:
+        fd = os.open(name, _DIR_FLAGS if is_dir else _FILE_FLAGS, dir_fd=parent)
+    except OSError as exc:
+        if _why(exc) == UNREADABLE:
+            raise InputError(
+                f"„{_shown(rel, 120)}“ ist nicht lesbar (keine Rechte). Prüfe die Rechte oder "
+                "wähle eine andere Eingabe."
+            ) from None
+        raise
+    os.close(fd)
+
+
 def _check_project_path(
     project: Path, rel: str, kind: str, excluded: Excluded | None, project_name: str
 ) -> None:
@@ -445,13 +486,18 @@ def _check_project_path(
         f"„{_shown(rel, 120)}“ gibt es im Projekt {project_name} nicht als "
         f"{KIND_WORD[kind]}. Entferne die Eingabe oder wähl sie neu."
     )
+    if rel.casefold() == PROJECT_CONTEXT.casefold():
+        raise InputError(CLAUDE_MD_REASON)
     try:
         root = _open_dir(project, follow=True)
     except OSError:
         raise gone from None
+    want_dir = kind == "folder"
     try:
         with _below(root, rel) as (parent, name):
             info = _lstat(parent, name)
+            if info is not None and not stat.S_ISLNK(info.st_mode):
+                _try_open(parent, name, want_dir, rel)
     except OSError:
         raise InputError(
             f"„{_shown(rel, 120)}“ liegt hinter einem Link oder ist nicht lesbar. arr folgt "
@@ -463,7 +509,6 @@ def _check_project_path(
         raise gone
     if stat.S_ISLNK(info.st_mode):
         raise InputError(f"„{_shown(rel, 120)}“ ist ein Link. arr folgt keinem Link.")
-    want_dir = kind == "folder"
     if (stat.S_ISDIR(info.st_mode) if want_dir else stat.S_ISREG(info.st_mode)) is False:
         raise gone
     parts = PurePosixPath(rel).parts
@@ -569,6 +614,8 @@ class RunPart:
     label: str
     detail: str | None
     pieces: tuple[Piece, ...]
+    locked: str | None = None
+    """Why this part is no source (secret scan, sealed submissions), None if it is one."""
 
 
 def _submissions(root: int) -> list[dict[str, Any]]:
@@ -663,13 +710,78 @@ def run_parts(run_dir: Path, kind: str, *, with_transcripts: bool = False) -> li
     files listed here are ever read from a run."""
     root = _open_dir(run_dir)
     try:
-        return _parts(root, kind, with_transcripts)
+        parts = _parts(root, kind, with_transcripts)
+        findings = _scan_findings(root)
+        sealed = any(s.get("sealed") is True for s in _submissions(root))
     finally:
         os.close(root)
+    return [
+        dataclasses.replace(p, locked=_locked(p, kind, findings, sealed, run_dir.name))
+        for p in parts
+    ]
+
+
+NO_SCAN = (
+    "Für den Run „{run}“ gibt es keinen abgeschlossenen Secret-Scan, deshalb ist er keine "
+    "Quelle. Starte ihn mit „arr runs scan {run}“, dann ist er wählbar."
+)
+SEALED = (
+    "Der Run hat versiegelte Abgaben; der ganze Run ist deshalb keine Quelle. Wähle einzelne "
+    "Abgaben, Phasen oder Kanäle."
+)
+MAX_LOG_BYTES = 64 * 1024 * 1024
+"""Largest `orchestrator.jsonl` read for the secret scan; a larger one counts as unscanned."""
+
+
+def _scan_findings(root: int) -> list[dict[str, Any]] | None:
+    """The findings of the last `secret_scan` of a run (`orchestrator.jsonl`: file, line and
+    kind, never a value); None without such an entry or when the log is not readable."""
+    data = _read_small(root, "orchestrator.jsonl", MAX_LOG_BYTES)
+    if data is None:
+        return None
+    last: dict[str, Any] | None = None
+    for raw in data.decode("utf-8", errors="replace").splitlines():
+        if '"secret_scan"' not in raw:
+            continue
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("kind") == "secret_scan":
+            last = entry
+    if last is None:
+        return None
+    found = last.get("findings")
+    return [f for f in found if isinstance(f, dict)] if isinstance(found, list) else []
+
+
+def _locked(
+    part: RunPart, kind: str, findings: list[dict[str, Any]] | None, sealed: bool, run: str
+) -> str | None:
+    """Why a part is no source: the run was never scanned, a finding of the scan lies in a
+    file the part copies (only where it is, kind and line, never the value), or a whole run
+    with sealed submissions (their heads stand in `submissions.json` and the overview)."""
+    if findings is None:
+        return NO_SCAN.format(run=run)
+    for finding in findings:
+        file = finding.get("file")
+        if not isinstance(file, str):
+            continue
+        if any(file == p.source or file.startswith(p.source + "/") for p in part.pieces):
+            line = finding.get("line")
+            where = f"{_shown(file, 120)}, Zeile {line}" if isinstance(line, int) else _shown(file)
+            what = _shown(finding.get("kind") or "?", 40)
+            return (
+                f"Der Secret-Scan fand in {where} etwas der Art „{what}“. Wähle diesen Teil "
+                "nicht; den Fund siehst du in der Übersicht des Runs."
+            )
+    if kind == "run" and sealed:
+        return SEALED
+    return None
 
 
 def _parts(root: int, kind: str, with_transcripts: bool) -> list[RunPart]:
-    subs = _submissions(root)
+    subs = [s for s in _submissions(root) if s.get("sealed") is not True]
     if kind == "run":
         pieces = [
             Piece("task.md", "aufgabe.md"),
@@ -771,6 +883,8 @@ def resolve_source(
     parts = run_parts(run_dir, kind, with_transcripts=item.with_transcripts)
     if kind == "run":
         [whole] = parts
+        if whole.locked:
+            raise InputError(whole.locked)
         extra = " mit Protokollen" if item.with_transcripts else ""
         return ResolvedSource(
             kind,
@@ -786,6 +900,8 @@ def resolve_source(
             f"Die Eingabe nennt keinen Teil des Runs „{entry.name}“. Entferne sie und wähl sie neu."
         )
     found = next((p for p in parts if p.part == item.part), None)
+    if found is not None and found.locked:
+        raise InputError(found.locked)
     if found is None:
         raise InputError(
             f"{KIND_WORD[kind]} „{_shown(item.part, 64)}“ gibt es im Run „{entry.name}“ nicht. "
@@ -891,6 +1007,7 @@ def scan_inputs(
         try:
             resolved = resolve_source(workfolder, project_name, project, item, excluded)
             walk = _Walk(budget, excluded if resolved.from_project else None)
+            walk.room = _room(workfolder, project_name, _target(index, resolved))
             _walk_source(resolved, walk, None)
         except InputError as exc:
             problems[index] = exc.message
@@ -928,10 +1045,27 @@ def copy_inputs(
     dest: Path,
 ) -> list[InputRecord]:
     """Copy every input into the new folder `dest` (`runs/<run-id>/inputs/`) and write
-    `inputs/index.json`. Checks again what the plan checked; `InputError` for the first
-    problem (the caller removes the half-made run folder)."""
+    `inputs/index.json`. Checks again what the plan checked; `InputError` with a sentence for
+    the first problem, never a raw `OSError` (the caller removes the half-made run folder)."""
     if len(items) > MAX_INPUTS:
         raise InputError(f"Höchstens {MAX_INPUTS} Eingaben je Start.")
+    try:
+        return _copy_all(workfolder, project_name, project, items, excluded, dest)
+    except OSError as exc:
+        raise InputError(
+            f"Eine Eingabe ließ sich nicht kopieren ({_why(exc)}). arr hat den Run nicht "
+            "gestartet; prüfe die Eingaben und starte erneut."
+        ) from None
+
+
+def _copy_all(
+    workfolder: Path,
+    project_name: str,
+    project: Path,
+    items: Sequence[ActionSource],
+    excluded: Excluded | None,
+    dest: Path,
+) -> list[InputRecord]:
     os.mkdir(dest, 0o755)
     budget = _Budget()
     records = []
@@ -943,6 +1077,7 @@ def copy_inputs(
         seen.add(key)
         resolved = resolve_source(workfolder, project_name, project, item, excluded)
         walk = _Walk(budget, excluded if resolved.from_project else None)
+        walk.room = _room(workfolder, project_name, _target(index, resolved))
         _walk_source(resolved, walk, dest / _target(index, resolved))
         records.append(_record(index, resolved, walk))
     (dest / INDEX_FILE).write_text(
@@ -950,6 +1085,18 @@ def copy_inputs(
         encoding="utf-8",
     )
     return records
+
+
+PATH_MAX = 1024 if sys.platform == "darwin" else 4096
+"""Longest path the system takes (macOS 1024, Linux 4096)."""
+
+
+def _room(workfolder: Path, project_name: str, target: str) -> int:
+    """Bytes left for a path below an input's folder in the working folder of a run
+    (`runs/<id>/agents/<agent>/work/inputs/<target>/…`), with room for IDs."""
+    used = len(str(workfolder).encode("utf-8")) + len(project_name.encode("utf-8"))
+    used += len("/runs/20261201-1200__/agents//work/inputs//") + 64 + 64 + len(target) + 16
+    return PATH_MAX - used
 
 
 # --------------------------------------------------------------------------------------------
@@ -967,6 +1114,8 @@ class TreeEntry:
     is_dir: bool
     size: int | None
     has_more: bool
+    reason: str | None = None
+    """Why the entry is no input (the project's `CLAUDE.md`), None if it is one."""
 
 
 def project_tree(project: Path, rel: str, excluded: Excluded | None) -> list[TreeEntry]:
@@ -1004,7 +1153,8 @@ def project_tree(project: Path, rel: str, excluded: Excluded | None) -> list[Tre
                     except (InputError, OSError):
                         size = None
                     has_more = True
-                out.append(TreeEntry(path, name, is_dir, size, has_more))
+                reason = CLAUDE_MD_REASON if path.casefold() == PROJECT_CONTEXT.casefold() else None
+                out.append(TreeEntry(path, name, is_dir, size, has_more, reason))
             return out
         finally:
             os.close(folder)

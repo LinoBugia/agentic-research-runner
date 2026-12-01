@@ -56,6 +56,11 @@ __all__ = [
     "return_prompt",
 ]
 
+ACTION_RUN = "\x00arr:action-run"
+"""`research_question` of an action run (W4c-04.1; Z8): its assignment is the task of the run,
+so the package shows no section „Aufgabe des Runs“. `prepare_run` puts it into the run's
+configuration in memory (never into a file); a task text never has this value (a NUL)."""
+
 DATA_KEYS = ("entry", "inputs", "peers", "objections", "feedback", "assignments", "assign_rules")
 """Keys of a package whose values come (partly) from agents: the JSON block of the text."""
 
@@ -197,7 +202,7 @@ def render_assignment(context: Mapping[str, Any]) -> str:
     out = [f"# Auftrag – {header(context)}", "", task, ""]
     out += _assigned(context)
     question = str(context.get("research_question") or "").strip()
-    if question != task:  # an action run: its assignment is the task of the run (W4c-04, Z8)
+    if context.get("research_question") != ACTION_RUN:  # W4c-04.1: decided by the kind of run
         out += ["## Aufgabe des Runs", "", question, ""]
     expected = context.get("submission")
     out += ["## Abgabe", ""]

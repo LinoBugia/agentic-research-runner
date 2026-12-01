@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from mcp_kit import make_api, until_final
 from run_kit import post, room, turns
-from test_action_run import HAND_IN, action_workfolder, request, tree
+from test_action_run import HAND_IN, action_workfolder, request, scanned, tree
 
 from arr.models import ActionSource, RunStatus
 from arr.runs import action_start
@@ -43,11 +43,11 @@ async def ended_runs(api: Any, wf: Path) -> tuple[str, str]:
     """An ended action run (submission, transcript) and an ended run of the skill `runde`
     (channel `main`, three submissions)."""
     first = await api.start_action_run(request())
-    assert await until_final(api, first.run_id) is RunStatus.DONE
+    assert await scanned(api, first.run_id, wf) is RunStatus.DONE
     chat = await api.start_run(
         {"project": "demo", "skill": "runde", "task_md": "Diskutiert.", "params": {"rounds": 1}}
     )
-    assert await until_final(api, chat.run_id) in (RunStatus.DONE, RunStatus.FAILED)
+    assert await scanned(api, chat.run_id, wf) in (RunStatus.DONE, RunStatus.FAILED)
     return first.run_id, chat.run_id
 
 
@@ -125,7 +125,7 @@ async def test_only_ended_runs_of_the_project_and_never_a_locked_part(wf: Path) 
     solo, chat = await ended_runs(api, wf)
     (wf / "projects" / "andere").mkdir()
     other = await api.start_action_run(request(project="andere"))
-    await until_final(api, other.run_id)
+    await scanned(api, other.run_id, wf)
     running = wf / "runs" / "20990101-0000_demo_pruefen_abcd"
     running.mkdir()
     meta = {"run_id": running.name, "status": "running", "project": "demo", "created": 1.0}
@@ -309,7 +309,7 @@ async def test_a_link_put_in_place_while_copying_is_never_followed(
 async def test_links_in_a_source_run_are_not_followed(wf: Path, outside: Path) -> None:
     api = make_api(wf, {"solver": HAND_IN})
     first = await api.start_action_run(request())
-    await until_final(api, first.run_id)
+    await scanned(api, first.run_id, wf)
     source = wf / "runs" / first.run_id
     (source / "output" / "summary.md").unlink()
     (source / "output" / "summary.md").symlink_to(outside / "token.txt")
@@ -341,7 +341,7 @@ def test_a_fifo_as_the_chosen_file_never_hangs(wf: Path) -> None:
 async def test_hostile_names_of_agents_stay_data(wf: Path) -> None:
     api = make_api(wf, {"solver": HAND_IN})
     first = await api.start_action_run(request())
-    await until_final(api, first.run_id)
+    await scanned(api, first.run_id, wf)
     source = wf / "runs" / first.run_id
     file = source / "output" / "submissions.json"
     data = json.loads(file.read_text("utf-8"))

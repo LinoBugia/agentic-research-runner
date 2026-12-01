@@ -30,6 +30,7 @@ from string import Template
 from typing import Any, Literal
 
 from arr import __version__
+from arr.actions import check_name
 from arr.errors import ArrError, ConfigError, ConfigIssue
 from arr.models import (
     ActionRun,
@@ -56,6 +57,7 @@ from arr.runs.action_start import (
     inputs_json,
     project_knowledge,
 )
+from arr.runs.phases.view import ACTION_RUN
 from arr.skills import (
     SkillCatalog,
     SkillInfo,
@@ -1523,7 +1525,9 @@ def _build_run(
         run_id=run_id,
         run_dir=run_dir,
         meta=meta,
-        resolved=stored.model_copy(update={"task": plan.task_text}),
+        resolved=stored.model_copy(
+            update={"task": ACTION_RUN if action is not None else plan.task_text}
+        ),
         agents=agents,
         warnings=log.warnings,
     )
@@ -1551,9 +1555,14 @@ def _action_snapshot(
 ) -> tuple[list[InputRecord], RunMeta]:
     """The action file as read at the start and the inputs, copied into the run folder; the
     meta names both (W4c-04 §6.3, §6.6)."""
+    if check_name(action.name) is not None or "/" in action.name or "\\" in action.name:
+        raise ArrError(f"Ungültiger Name der Action „{action.name[:80]}“.")  # never a path
     folder = run_dir / ACTION_COPY_DIR
     folder.mkdir()
-    (folder / f"{action.name}.md").write_text(action.file, encoding="utf-8")
+    copy = folder / f"{action.name}.md"
+    if copy.parent != folder:  # pragma: no cover - the name is checked above
+        raise ArrError("Ungültiger Name der Action.")
+    copy.write_text(action.file, encoding="utf-8")
     records: list[InputRecord] = []
     if action.inputs:
         if os.path.lexists(run_dir / "base" / INPUTS_DIR) and any(

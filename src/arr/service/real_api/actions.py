@@ -62,6 +62,7 @@ from arr.runs.action_start import (
     scan_inputs,
 )
 from arr.runs.phases.tasks import ACTION_TASK
+from arr.runs.phases.text import MAX_TASK_BYTES
 from arr.runs.prepare import ALWAYS_EXCLUDED, ExcludeSet
 from arr.service.api_models import (
     Action,
@@ -464,6 +465,8 @@ class _StartArea:
                     path=e.path,
                     size_bytes=e.size,
                     has_more=e.has_more,
+                    selectable=e.reason is None,
+                    reason=e.reason,
                 )
                 for e in entries
             ]
@@ -476,7 +479,7 @@ class _StartArea:
                 ErrorCode.NOT_FOUND,
                 f"Den Run „{run_id[:80]}“ gibt es im Projekt {project} nicht. Wähle einen anderen.",
             )
-        reason = _lock_reason(entry)
+        run_reason = _lock_reason(entry)
         run_dir = self.workfolder / "runs" / entry.run_id
         try:
             parts = run_parts(run_dir, kind.value)
@@ -490,8 +493,8 @@ class _StartArea:
                 part=p.part,
                 size_bytes=pieces_size(run_dir, p.pieces),
                 detail=p.detail,
-                selectable=reason is None,
-                reason=reason,
+                selectable=(run_reason or p.locked) is None,
+                reason=run_reason or p.locked,
             )
             for p in parts
         ]
@@ -602,6 +605,9 @@ class _StartArea:
             return ActionStartPreview(issues=issues), None
         done = [r for r in records if r is not None]
         info = action_info(draft)
+        _check_size(info, request, done, issue)
+        if issues:
+            return ActionStartPreview(issues=issues), None
         data = run_data(request, info, file_text, done)
         try:
             launch = self.runs._plan(data, form=True)
@@ -649,6 +655,27 @@ class _StartArea:
             first = preview.issues[0].message if preview.issues else "Der Start ist nicht möglich."
             raise ApiException.of(ErrorCode.CONFIG_INVALID, first, issues=preview.issues)
         return await self.runs.start_planned(launch, workfolder)
+
+
+def _check_size(
+    action: ActionInfo, request: ActionStartRequest, records: list[InputRecord], issue: Any
+) -> None:
+    """The assignment (task, addition, inputs) must fit the runner's limit for a task
+    (`MAX_TASK_BYTES`, W4c-04.1): at the addition when only it breaks the limit."""
+    limit = MAX_TASK_BYTES
+    if len(assignment_text(action.task, request.addition, records).encode("utf-8")) <= limit:
+        return
+    if len(assignment_text(action.task, "", records).encode("utf-8")) <= limit:
+        issue(
+            "addition",
+            f"Mit diesem Zusatz wird der Auftrag größer als {limit // 1024} KB. Kürze den Zusatz.",
+        )
+        return
+    issue(
+        "action",
+        f"Der Auftrag der Action „{action.name}“ ist mit den Eingaben größer als "
+        f"{limit // 1024} KB. Kürze ihn unter „Datei“ oder wähle weniger Eingaben.",
+    )
 
 
 def _lock_reason(entry: RunEntry) -> str | None:

@@ -1350,6 +1350,14 @@ class ApprovalOverride(StrictModel):
     gatekeeper: GatekeeperSettings | None = None
 
 
+ACTION_FILE_CHARS = 256 * 1024
+"""Largest action file (bytes), as `arr.actions.MAX_ACTION_BYTES`."""
+ACTION_ADDITION_CHARS = 20_000
+"""Longest addition to the task of an action run."""
+ACTION_INPUTS = 20
+"""Most inputs of one action run."""
+
+
 class ActionSource(StrictModel):
     """One chosen input of an action run (research-docs/11 §4.2, docs/11 §4.2): the kind and
     its address, never a path from a run: `path` (relative, in the project) for `file` and
@@ -1357,9 +1365,9 @@ class ActionSource(StrictModel):
     agent ID). `with_transcripts` only for a whole run."""
 
     kind: Literal["file", "folder", "run", "phase", "submission", "channel", "transcript"]
-    path: str | None = None
-    run_id: str | None = None
-    part: str | None = None
+    path: Annotated[str, Field(max_length=4096)] | None = None
+    run_id: Annotated[str, Field(max_length=128)] | None = None
+    part: Annotated[str, Field(max_length=128)] | None = None
     with_transcripts: bool = False
 
 
@@ -1369,11 +1377,18 @@ class ActionRun(StrictModel):
     in the order of the mask and whether the project knowledge goes into the context. Only
     the user's start in the GUI sets it; a request of Claude Code cannot (E15)."""
 
-    name: str
-    file: str
-    addition: str = ""
-    inputs: list[ActionSource] = Field(default_factory=list)
+    name: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
+    file: Annotated[str, Field(max_length=ACTION_FILE_CHARS)]
+    addition: Annotated[str, Field(max_length=ACTION_ADDITION_CHARS)] = ""
+    inputs: list[ActionSource] = Field(default_factory=list, max_length=ACTION_INPUTS)
     project_knowledge: bool = False
+
+    @field_validator("file")
+    @classmethod
+    def _file_size(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > ACTION_FILE_CHARS:
+            raise ValueError("Die Action-Datei ist größer als 256 KB.")
+        return value
 
 
 class RunInput(_PlanFields):
