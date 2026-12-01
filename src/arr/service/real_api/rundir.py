@@ -1174,7 +1174,7 @@ def run_summary(
         )
     tokens, cost, kind = run_usage(record)
     topology = peek.topology if peek is not None else _start_topology(record) or TopologyKind.PHASES
-    skill = meta.skill
+    skill = meta.skill or meta.action  # an action run names its action there (W4c-04)
     name = meta.name or f"{skill or topology.value} · {meta.project}"
     agent_count = peek.agent_count if peek is not None else len(record.agents)
     info_parts = []

@@ -42,7 +42,6 @@ from arr.service.api_models import (
     ActionResult,
     AgentChanges,
     AgentState,
-    ApiException,
     ApprovalItem,
     AppSettings,
     ChannelInfo,
@@ -52,7 +51,6 @@ from arr.service.api_models import (
     DecisionRequest,
     DecisionResponse,
     DuplicateSkillRequest,
-    ErrorCode,
     FixedRule,
     GlobalCounts,
     LogEntry,
@@ -163,7 +161,7 @@ class RealApi:
         self.notifier = Notifier(self.state.hub, notify or send_notification)
         self.run_starts = RunStartsArea(self.state, self.runs)  # W4-01: run starts of Claude Code
         self.runs.run_starts = self.approvals.run_starts = self.run_starts
-        self.actions = ActionsArea(self.state)
+        self.actions = ActionsArea(self.state, self.runs)
 
     # -- lifecycle --------------------------------------------------------------------------
 
@@ -483,7 +481,7 @@ class RealApi:
         """Check a mandate text without saving it (`POST /api/mandates/{name}/check`)."""
         return await self.setup.check_mandate(name, update)
 
-    # -- actions of the workfolder (area `actions`); starting them is the next step -----------
+    # -- actions of the workfolder (area `actions`) and their start (W4c-04) -----------------
 
     async def list_actions(self) -> list[Any]:
         return await self.actions.list_actions()
@@ -503,19 +501,17 @@ class RealApi:
     async def install_start_actions(self) -> Any:
         return await self.actions.install_start_actions()
 
-    async def list_input_sources(self, project: str, kind: Any, run_id: str | None = None) -> Any:
-        raise _actions_not_here()
+    async def list_input_sources(
+        self, project: str, kind: Any, run_id: str | None = None, path: str | None = None
+    ) -> Any:
+        return await self.actions.list_input_sources(project, kind, run_id, path)
 
     async def preview_action_start(self, request: Any) -> Any:
-        raise _actions_not_here()
+        return await self.actions.preview_action_start(request)
+
+    async def start_action_run(self, request: Any) -> Any:
+        """Start an action run (W4c-04): only from the GUI; Claude Code has no way to it."""
+        return await self.actions.start_action_run(request)
 
 
-from arr.service.real_api.actions import START_LATER, ActionsArea  # noqa: E402
-
-ACTIONS_NOT_HERE = START_LATER
-"""Answer of the action methods that start (`not_allowed`) until the next step."""
-
-
-def _actions_not_here() -> Exception:
-
-    return ApiException.of(ErrorCode.NOT_ALLOWED, ACTIONS_NOT_HERE)
+from arr.service.real_api.actions import ActionsArea  # noqa: E402

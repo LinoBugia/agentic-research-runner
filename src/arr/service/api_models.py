@@ -2798,6 +2798,8 @@ class SubmissionInfo(ApiModel):
 #     GET  /api/projects/{name}/inputs?kind=&run=  list[InputSource]   [list_input_sources]
 #     POST /api/actions/{name}/preview             ActionStartRequest → ActionStartPreview
 #                                                  [preview_action_start]
+#     POST /api/actions/{name}/start               ActionStartRequest → StartRunResponse
+#                                                  [start_action_run]
 
 
 class InputKind(StrEnum):
@@ -2971,11 +2973,17 @@ class PreviewInput(ApiModel):
     source: str
     target: str
     size_bytes: int | None = Field(default=None, ge=0)
+    files: int | None = Field(default=None, ge=0)
+    skipped: list[str] = Field(
+        default_factory=list,
+        description="Entries arr does not copy (links, FIFOs, devices, sockets): name and why",
+    )
 
 
 class ActionStartPreview(ApiModel):
-    """What a start would do, without starting anything (prototype): start folder, inputs with
-    target, outline of the context file, the task with the addition, agent and limits.
+    """What a start would do, without starting anything: start folder, inputs with target,
+    outline of the context file, the task with the addition, agent and limits. The real
+    service builds it from the same plan `start_action_run` starts.
     With `issues` the rest may be empty and nothing could start."""
 
     issues: list[FieldIssue] = Field(default_factory=list)

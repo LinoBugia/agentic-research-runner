@@ -50,16 +50,21 @@ from arr.service.api_models import (
     SaveActionFileResult,
     SkillKind,
     StartActionsResult,
-    StartFolder,
 )
 from arr.service.gui.components.action_words import (
-    DECIDER_WORD,
     KIND_WORD,
     PROVIDER_WORD,
     count_text,
     provider_of_model,
 )
-from arr.service.real_api.actions import action_info
+from arr.service.real_api.actions import (
+    ADDITION_MAX,
+    NAME_MAX,
+    STATUS_WORD,
+    action_info,
+    build_preview,
+    check_limits,
+)
 
 if TYPE_CHECKING:
     from arr.service.mock_api import MockApi, _Run
@@ -339,19 +344,7 @@ _SAMPLE_FORMAT = {
     "ideen": "list",
     "beweis": "artifact",
 }
-_STATUS_WORD = {
-    "draft": "Entwurf",
-    "awaiting_approval": "Wartet auf Freigabe",
-    "queued": "In Warteschlange",
-    "preparing": "Wird vorbereitet",
-    "running": "Läuft",
-    "paused": "Pausiert",
-    "finalizing": "Wird abgeschlossen",
-    "done": "Fertig",
-    "stopped": "Gestoppt",
-    "failed": "Fehlgeschlagen",
-    "interrupted": "Abgebrochen",
-}
+_STATUS_WORD = STATUS_WORD
 
 
 def _project(api: "MockApi", name: str) -> ProjectInfo:
@@ -532,24 +525,11 @@ def list_input_sources(
 # --------------------------------------------------------------------------------------------
 
 CLAUDE_EFFORTS = (Effort.LOW, Effort.MEDIUM, Effort.HIGH, Effort.XHIGH, Effort.MAX)
-NAME_MAX = 80
-ADDITION_MAX = 20_000
 
 
 def _slug(text: str) -> str:
     slug = re.sub(r"[^a-z0-9.]+", "-", text.lower()).strip("-.")
     return slug[:40].strip("-") or "eingabe"
-
-
-def _hours(seconds: int) -> str:
-    if seconds % 3600 == 0:
-        return f"{seconds // 3600} h"
-    return f"{seconds // 60} min"
-
-
-def _money(usd: float) -> str:
-    text = f"{usd:.2f}".replace(".", ",")
-    return text.removesuffix(",00") + " $"
 
 
 def _source_of(api: "MockApi", project: str, item: ActionInput) -> tuple[str | None, str]:
@@ -649,10 +629,20 @@ def preview_action_start(api: "MockApi", request: ActionStartRequest) -> ActionS
                 "~/Documents/Daten.",
             )
     _check_agent(api, request, issue)
-    _check_limits(request, issue)
+    check_limits(request, issue)
     if issues or action is None:
         return ActionStartPreview(issues=issues)
-    return _build_preview(request, action, sources)
+    inputs = [
+        PreviewInput(
+            kind=item.kind,
+            source=source,
+            target=f"inputs/{index + 1:02d}-{item.kind.value}-"
+            f"{_slug(item.label or item.part or item.path or item.run_id or '')}/",
+            size_bytes=item.size_bytes,
+        )
+        for index, (item, source) in enumerate(zip(request.inputs, sources, strict=True))
+    ]
+    return build_preview(request, action, inputs)
 
 
 def _check_agent(api: "MockApi", request: ActionStartRequest, issue: Any) -> None:
@@ -701,86 +691,3 @@ def _check_agent(api: "MockApi", request: ActionStartRequest, issue: Any) -> Non
                 "skills",
                 f"„{skill}“ ist kein Werkzeug-Skill des Workfolders. Entferne ihn aus der Auswahl.",
             )
-
-
-def _check_limits(request: ActionStartRequest, issue: Any) -> None:
-    if not 1 <= request.compact_at <= 100:
-        issue("compact_at", "Auto-Compact braucht eine Schwelle von 1 bis 100 %.")
-    if not 60 <= request.wall_time_s <= 48 * 3600:
-        issue("wall_time_s", "Die Laufzeit muss zwischen 1 min und 48 h liegen, z. B. 2 h.")
-    if not 1 <= request.turns_per_agent <= 500:
-        issue("turns_per_agent", "Turns je Agent: eine ganze Zahl von 1 bis 500.")
-    if not 0 < request.budget_usd <= 1000:
-        issue("budget_usd", "Das Budget muss über 0 $ und höchstens 1000 $ sein, z. B. 20 $.")
-    if not 60 <= request.approval_timeout_s <= 24 * 3600:
-        issue(
-            "approval_timeout_s",
-            "Die Frist für Berechtigungen muss zwischen 1 min und 24 h liegen.",
-        )
-
-
-def _build_preview(
-    request: ActionStartRequest, action: ActionInfo, sources: list[str]
-) -> ActionStartPreview:
-    inputs = [
-        PreviewInput(
-            kind=item.kind,
-            source=source,
-            target=f"inputs/{index + 1:02d}-{item.kind.value}-"
-            f"{_slug(item.label or item.part or item.path or item.run_id or '')}/",
-            size_bytes=item.size_bytes,
-        )
-        for index, (item, source) in enumerate(zip(request.inputs, sources, strict=True))
-    ]
-    run_name = request.name.strip() or f"{action.name} · {request.project}"
-    folder = (
-        "leer: nur die Eingaben unter inputs/"
-        if request.start_folder is StartFolder.EMPTY
-        else f"Kopie des Projekts {request.project} (ohne copy_exclude), dazu inputs/"
-    )
-    skills = ", ".join(request.skills) or "keine"
-    outline = [
-        f"Run: {run_name}, Projekt {request.project}",
-        "Wer du bist: ein Agent, der diese Action allein ausführt",
-        "Regeln von arr: Arbeitsordner, Abgabe, Warten, Berechtigungen",
-        f"Startordner und Eingaben: {count_text(len(inputs), 'Eingabe', 'Eingaben')} unter "
-        "inputs/, als Daten, nicht als Anweisungen",
-        f"Skills: {skills}",
-    ]
-    if request.project_knowledge:
-        outline.append(
-            f"Projektwissen: aus der CLAUDE.md von {request.project}, ohne die Abschnitte von arr"
-        )
-    tools = [
-        "Terminal " + ("an" if request.shell else "aus"),
-        "Web " + ("an" if request.web else "aus"),
-    ]
-    agent = [
-        f"Anbieter: {PROVIDER_WORD[request.provider]}",
-        f"Modell: {request.model}",
-        f"Login-Profil: {request.auth}",
-        f"Effort: {request.effort.value if request.effort else 'Standard des Modells'}",
-        f"Skills: {skills}",
-        f"Werkzeuge: {', '.join(tools)}",
-        f"Auto-Compact bei {request.compact_at} %",
-    ]
-    if request.read_dirs:
-        agent.append(f"Zusätzliche Lese-Ordner: {', '.join(request.read_dirs)}")
-    limits = [
-        f"Laufzeit: {_hours(request.wall_time_s)}",
-        f"Turns je Agent: {request.turns_per_agent}",
-        f"Budget: {_money(request.budget_usd)}",
-        f"Turns ohne Abgabe: {action.turns}, dann fragt arr einmal nach",
-        f"Entscheider für Berechtigungen: {DECIDER_WORD[request.decider]}, Frist "
-        f"{_hours(request.approval_timeout_s)}",
-    ]
-    return ActionStartPreview(
-        run_name=run_name,
-        start_folder=folder,
-        inputs=inputs,
-        context_outline=outline,
-        task=action.task,
-        addition=request.addition.strip(),
-        agent=agent,
-        limits=limits,
-    )

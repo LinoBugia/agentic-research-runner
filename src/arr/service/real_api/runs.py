@@ -470,7 +470,9 @@ def _check_prepared(launch: Launch) -> None:
     resolved = launch.resolved
     project = project_dir(root, resolved.project)
     catalog = discover_skills(root / "skills")
-    _make_plan(root, project, resolved, catalog, None, launch.profiles, False)
+    _make_plan(
+        root, project, resolved, catalog, None, launch.profiles, False, launch.run_input.action
+    )
     _check_codex_toolchain(root, resolved, launch.settings)
 
 
@@ -658,6 +660,12 @@ def request_data(
             f"„{project}“. Runs gehen nur im eigenen Projekt.",
         )
     data["project"] = project
+    if "action" in data:  # E15: an action run starts only from the GUI (W4c-04)
+        raise _issue(
+            "config.action",
+            "Action-Runs startet nur der User in der Oberfläche unter Actions. Starte einen Run "
+            "mit Aufgabe oder Skill.",
+        )
     _refuse_mandate(data.get("approvals"), "config.approvals")
     if data.get("task_file") is not None:
         raise _issue(
@@ -1308,10 +1316,11 @@ class RunsArea:
             source="Neuer Run",
         )
 
-    def _plan(self, run_input: dict[str, Any]) -> Launch:
-        """A `Launch` from a run input; `ConfigError`/`ArrError` for problems."""
+    def _plan(self, run_input: dict[str, Any], *, form: bool = False) -> Launch:
+        """A `Launch` from a run input; `ConfigError`/`ArrError` for problems. `form`: a run of
+        a mask given as data (an action start, W4c-04) takes the standards like the form."""
         data, params, overrides = form_input(run_input)
-        from_form = "task_md" in run_input
+        from_form = "task_md" in run_input or form
 
         def plan() -> Launch:
             return plan_run_input(
@@ -1593,6 +1602,11 @@ class RunsArea:
             ) from None
         except ArrError as exc:
             raise ApiException.of(ErrorCode.CONFIG_INVALID, exc.message) from None
+        return await self.start_planned(launch, workfolder)
+
+    async def start_planned(self, launch: Launch, workfolder: Path) -> StartRunResponse:
+        """Reserve and start a planned run of the GUI (`start_run`, an action start W4c-04);
+        `workfolder` is the one it was planned in."""
         if self.state.workfolder != workfolder:  # the switch sees a run only from here on
             raise not_allowed(SWITCHED)
         run_dir = reserve_run(launch, starter=Starter.GUI)

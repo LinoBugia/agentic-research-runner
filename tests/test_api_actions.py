@@ -469,14 +469,12 @@ async def test_the_preview_never_starts_a_run(monkeypatch: pytest.MonkeyPatch) -
 # --- real service (A13) -------------------------------------------------------------------------
 
 
-async def test_the_real_service_locks_only_the_start_methods() -> None:
-    from arr.service.real_api import ACTIONS_NOT_HERE, RealApi
+def test_the_real_service_offers_the_start_methods() -> None:
+    """The placeholder `ACTIONS_NOT_HERE` is gone (W4c-04): the real service lists sources,
+    previews and starts; tests/test_action_run*.py check them."""
+    import arr.service.real_api as real_api
+    from arr.service.real_api import RealApi
 
-    api = RealApi.__new__(RealApi)  # the locked methods need no workfolder
-    assert isinstance(api, ApiClient)
-    assert ACTIONS_NOT_HERE == "Der Start von Actions folgt im nächsten Schritt."
-    for call in [api.list_input_sources("p", InputKind.FILE), api.preview_action_start(request())]:
-        with pytest.raises(ApiException) as error:
-            await call
-        assert error.value.error.code is ErrorCode.NOT_ALLOWED
-        assert error.value.error.message == ACTIONS_NOT_HERE
+    assert not hasattr(real_api, "ACTIONS_NOT_HERE")
+    for name in ("list_input_sources", "preview_action_start", "start_action_run"):
+        assert getattr(RealApi, name) is not getattr(ApiClient, name, None)
