@@ -8051,6 +8051,11 @@ class MockApi:
         project = await self.get_project(name)
         return self.state.projects_proto.open_in_vscode(project)
 
+    async def open_project_folder(self, name: str) -> OpenFolderResult:
+        """Opens nothing in the prototype; says what the app would do."""
+        project = await self.get_project(name)
+        return self.state.projects_proto.open_folder(project)
+
     async def get_skill_file(self, name: str, path: str) -> SkillFile:
         """A file of a skill (sample content, or what the editor saved)."""
         skill = await self.get_skill(name)

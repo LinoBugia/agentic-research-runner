@@ -5,13 +5,17 @@ so everything works from an installed package as well.
 See docs/02-workfolder-und-runs.md §1-2.
 """
 
+import contextlib
 import errno
 import io
 import json
 import os
 import re
+import secrets
 import shutil
+import stat
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
@@ -26,6 +30,7 @@ from ruamel.yaml.comments import CommentedMap
 from arr.actions import ACTIONS_DIR, ACTIONS_LINK, ActionFileError, install_start_actions
 from arr.errors import ArrError
 from arr.models import ProjectSettings, WorkfolderSettings
+from arr.project_context import has_block, insert_block
 from arr.resolve import load_yaml_model
 from arr.skills import (
     ARR_SKILL,
@@ -34,6 +39,7 @@ from arr.skills import (
     discover_skills,
     install_start_skill,
     install_start_skills,
+    internal_link_target,
     link_user_skills,
     skills_for_user_agent,
 )
@@ -156,6 +162,18 @@ def init_workfolder(path: Path) -> Path:
     return root
 
 
+def _link_out(file: Path, project_real: str) -> str | None:
+    """A warning if `file` is a link out of the project or into nothing (arr leaves it alone);
+    None for a real file, a missing one or a link that stays in the project."""
+    if not file.is_symlink() or internal_link_target(file, project_real) is not None:
+        return None
+    return (
+        f"{file.name} ist ein Verweis aus dem Projektordner hinaus oder ins Leere; arr ändert "
+        f"sie nicht. Ersetze den Verweis durch eine Datei im Projekt, wenn arr sie einrichten "
+        "soll."
+    )
+
+
 def _write_new(path: Path, text: str) -> bool:
     """Write `text` to `path` unless something (even a broken link) is already there."""
     try:
@@ -239,33 +257,115 @@ def update_settings_file(workfolder: str | Path, edit: Callable[[Any], None]) ->
     path = Path(workfolder) / SETTINGS_FILE
     load_workfolder_settings(workfolder)
     target = path.resolve()
-    if not os.access(target, os.W_OK):
-        raise ArrError(
-            f"Die Datei {path} ist schreibgeschützt, deshalb ändert arr sie nicht. Hebe den "
-            "Schreibschutz auf und speichere erneut."
+    with _file_lock(target):
+        if not os.access(target, os.W_OK):
+            raise ArrError(
+                f"Die Datei {path} ist schreibgeschützt, deshalb ändert arr sie nicht. Hebe den "
+                "Schreibschutz auf und speichere erneut."
+            )
+        data = _round_trip().load(_read_regular(target, path) or "")
+        edit(data)
+        return _replace_validated(
+            target,
+            _dump(data),
+            lambda temp: load_yaml_model(temp, WorkfolderSettings, source=str(path)),
+            path,
         )
+
+
+# --- writing settings files safely (one writer for arr.yaml and project.yaml) ---------------
+
+_LOCKS: dict[str, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _file_lock(path: Path) -> threading.Lock:
+    """One lock per file around read, change and replace (changes in parallel threads)."""
+    with _LOCKS_GUARD:
+        # one key for every spelling of the same file: the resolved folder plus the name
+        key = os.path.join(os.path.realpath(path.parent), path.name)
+        return _LOCKS.setdefault(key, threading.Lock())
+
+
+def _round_trip() -> YAML:
     yaml = YAML(typ="rt")
     yaml.preserve_quotes = True
     yaml.width = 4096
     yaml.indent(mapping=2, sequence=4, offset=2)
-    data = yaml.load(target.read_text(encoding="utf-8"))
-    edit(data)
+    return yaml
+
+
+def _dump(data: Any) -> str:
     buffer = io.StringIO()
-    yaml.dump(data, buffer)
-    temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    _round_trip().dump(data, buffer)
+    return buffer.getvalue()
+
+
+def _read_regular(file: Path, shown: Path) -> str | None:
+    """Text of a settings file, None if missing. Refuses links and anything that is not a
+    regular file (a FIFO would block, a folder fails); never blocks, never follows a link."""
     try:
-        temp.write_text(buffer.getvalue(), encoding="utf-8")
-        shutil.copymode(target, temp)
-        settings = load_yaml_model(temp, WorkfolderSettings, source=str(path))
+        info = os.lstat(file)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ArrError(f"{shown} lässt sich nicht lesen ({os_reason(exc)}).") from None
+    if stat.S_ISLNK(info.st_mode):
+        raise ArrError(
+            f"{shown} ist ein Verweis auf eine andere Datei; arr schreibt nicht durch Verweise. "
+            "Ersetze ihn durch eine echte Datei."
+        )
+    if not stat.S_ISREG(info.st_mode):
+        raise ArrError(
+            f"{shown} ist keine normale Datei (zum Beispiel ein Ordner). Benenne sie um, dann "
+            "legt arr sie neu an."
+        )
+    try:
+        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            chunks = []
+            while chunk := os.read(fd, 65536):
+                chunks.append(chunk)
+        finally:
+            os.close(fd)
+        return b"".join(chunks).decode("utf-8")
+    except UnicodeDecodeError:
+        raise _not_utf8(shown) from None
+    except OSError as exc:
+        raise ArrError(f"{shown} lässt sich nicht lesen ({os_reason(exc)}).") from None
+
+
+def _replace_validated[M](target: Path, text: str, validate: Callable[[Path], M], shown: Path) -> M:
+    """Write `text` to a new temporary file next to `target` (random name, `O_EXCL`,
+    `O_NOFOLLOW`), check it with `validate`, then put it in place with `os.replace`. The mode of
+    the old file is set on the descriptor; nothing is written or changed through a link."""
+    try:
+        old = os.lstat(target)
+        mode = stat.S_IMODE(old.st_mode) if stat.S_ISREG(old.st_mode) else 0o644
+    except FileNotFoundError:
+        mode = 0o644
+    temp = target.with_name(f".{target.name}.{secrets.token_hex(8)}.tmp")
+    try:
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            view = memoryview(text.encode("utf-8"))
+            while view:
+                view = view[os.write(fd, view) :]
+            os.fchmod(fd, mode)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        result = validate(temp)
         os.replace(temp, target)
     except OSError as exc:
         raise ArrError(
-            f"Die Datei {path} ließ sich nicht schreiben ({os_reason(exc)}). Prüfe die Rechte "
+            f"Die Datei {shown} ließ sich nicht schreiben ({os_reason(exc)}). Prüfe die Rechte "
             "des Ordners."
         ) from None
     finally:
-        temp.unlink(missing_ok=True)
-    return settings
+        with contextlib.suppress(OSError):
+            os.unlink(temp)
+    return result
 
 
 def load_project_settings(project: str | Path) -> ProjectSettings:
@@ -274,6 +374,42 @@ def load_project_settings(project: str | Path) -> ProjectSettings:
     if not file.is_file():
         return ProjectSettings()
     return _load_settings(file, ProjectSettings)
+
+
+def update_project_settings(project: str | Path, edit: Callable[[Any], None]) -> ProjectSettings:
+    """Change `<project>/project.yaml` with `edit` on its round-trip data (like
+    `update_settings_file`): comments and other keys stay, the result is validated before it
+    replaces the file atomically. A missing file starts from the template. A link is not
+    followed and an invalid file is not overwritten (`ArrError` with a hint).
+    """
+    path = Path(project) / PROJECT_SETTINGS_FILE
+    with _file_lock(path):
+        text = _read_regular(path, path)
+        if text is not None:
+            try:
+                load_project_settings(project)
+            except ArrError as exc:
+                raise ArrError(
+                    f"Die project.yaml ist ungültig, deshalb ändert arr sie nicht: {exc.message} "
+                    "Korrigiere sie im Editor und versuche es erneut."
+                ) from None
+            if not os.access(path, os.W_OK):
+                raise ArrError(
+                    f"Die Datei {path} ist schreibgeschützt, deshalb ändert arr sie nicht. Hebe "
+                    "den Schreibschutz auf und versuche es erneut."
+                )
+        else:
+            text = read_template("project", "project.yaml")
+        data = _round_trip().load(text)
+        if data is None:
+            data = CommentedMap()
+        edit(data)
+        return _replace_validated(
+            path,
+            _dump(data),
+            lambda temp: load_yaml_model(temp, ProjectSettings, source=str(path)),
+            path,
+        )
 
 
 def project_dir(workfolder: str | Path, name: str) -> Path:
@@ -405,7 +541,6 @@ def _find_workfolder(project: Path, given: str | Path | None) -> Path:
 def arr_command() -> str:
     """The `arr` of this installation, absolute: the script next to the interpreter, else the
     one on `PATH`, else plain `arr` (W4-01: `.mcp.json` names the path, never a token)."""
-    import shutil
     import sys
 
     beside = Path(sys.executable).with_name("arr")
@@ -440,7 +575,7 @@ def setup_project(
     """Bring a project folder up to the arr template without overwriting anything of yours.
 
     - `CLAUDE.md`: created from the template; an existing one gets the `arr:user-agent` block
-      appended if it has none.
+      appended if it has none, unless `project.yaml` lists it in `context_blocks_off`.
     - `.mcp.json`: created; an existing one gets the `arr` server added, other servers stay.
     - `project.yaml`, `AGENTS.md` (a pointer to `CLAUDE.md`): created if missing, else left alone.
     - `.claude/skills/`: relative symlinks to the workfolder skills offered to the user agent.
@@ -457,9 +592,13 @@ def setup_project(
     settings = load_project_settings(project)
     catalog = discover_skills(root / "skills")
     user_skills = skills_for_user_agent(catalog, settings)
+    project_real = os.path.realpath(project)
     mcp_file = project / ".mcp.json"
+    mcp_skip = _link_out(mcp_file, project_real)
+    if mcp_skip:
+        result.warnings.append(mcp_skip)
     mcp_data: dict[str, Any] | None = None
-    if mcp_file.is_file():
+    if not mcp_skip and mcp_file.is_file():
         try:
             mcp_data = json.loads(mcp_file.read_text(encoding="utf-8"))
             servers = mcp_data.get("mcpServers", {})
@@ -471,8 +610,15 @@ def setup_project(
                 "oder benenne sie um, dann kann arr den Server „arr“ eintragen."
             ) from None
     claude_file = project / "CLAUDE.md"
+    claude_skip = _link_out(claude_file, project_real)
+    if claude_skip:
+        result.warnings.append(claude_skip)
     try:
-        claude_text = claude_file.read_text(encoding="utf-8") if claude_file.is_file() else None
+        claude_text = (
+            claude_file.read_text(encoding="utf-8")
+            if not claude_skip and claude_file.is_file()
+            else None
+        )
     except UnicodeDecodeError:
         raise _not_utf8(claude_file) from None
     if claude_text is not None:
@@ -480,23 +626,34 @@ def setup_project(
 
     # CLAUDE.md
     claude_template = read_template("project", "CLAUDE.md")
-    if claude_text is None:
+    if claude_skip:
+        result.skipped.append("CLAUDE.md")
+    elif claude_text is None:
         if _write_new(
             claude_file, Template(claude_template).safe_substitute(projekt=title or project.name)
         ):
             result.created.append("CLAUDE.md")
         else:
             result.skipped.append("CLAUDE.md")
+    elif USER_AGENT_BLOCK in settings.context_blocks_off and not has_block(
+        claude_text, USER_AGENT_BLOCK
+    ):
+        result.skipped.append("CLAUDE.md")  # switched off on purpose (project.yaml)
     elif block_span(claude_text, USER_AGENT_BLOCK) is None:
-        block = _template_block(claude_template, USER_AGENT_BLOCK)
-        claude_file.write_text(replace_block(claude_text, USER_AGENT_BLOCK, block), "utf-8")
+        # keeps `\r\n` line ends; the block is the template's. A link inside the project is
+        # written at its target in the project (e.g. CLAUDE.md -> AGENTS.md)
+        Path(os.path.realpath(claude_file)).write_text(
+            insert_block(claude_text, USER_AGENT_BLOCK), "utf-8", newline=""
+        )
         result.updated.append("CLAUDE.md")
     else:
         result.skipped.append("CLAUDE.md")
 
     # .mcp.json
     servers = mcp_data.get("mcpServers", {}) if mcp_data is not None else {}
-    if mcp_data is None:
+    if mcp_skip:
+        result.skipped.append(".mcp.json")
+    elif mcp_data is None:
         if _write_new(mcp_file, _mcp_text()):
             result.created.append(".mcp.json")
         else:

@@ -392,7 +392,8 @@ def skills_for_user_agent(catalog: SkillCatalog, project: ProjectSettings) -> li
     """Skills offered to the user agent in a project, sorted by name.
 
     All skills with audience `user` or `both`, restricted by `project.yaml skills` if that is a
-    list. Raises `ConfigError` (path `skills[<i>]`) for listed names that are unknown or
+    list; the skill `arr` is always offered (also when a list leaves it out). Raises
+    `ConfigError` (path `skills[<i>]`) for listed names that are unknown or
     meant for research agents only.
     """
     if project.skills == "all":
@@ -418,6 +419,9 @@ def skills_for_user_agent(catalog: SkillCatalog, project: ProjectSettings) -> li
         chosen[name] = skill
     if issues:
         raise ConfigError(issues, source="project.yaml")
+    arr = catalog.skills.get(ARR_SKILL)
+    if arr is not None and arr.for_user_agent:
+        chosen.setdefault(ARR_SKILL, arr)  # required in every project, also without listing it
     return sorted(chosen.values(), key=lambda s: s.name)
 
 
@@ -546,8 +550,16 @@ def link_user_skills(
     Links that arr manages but are no longer wanted are removed, wrong ones are repaired. Real
     folders, files and links to other places are never touched.
     Returns the names of the links created or changed and of the entries left alone.
+    `ArrError` if `.claude` or `.claude/skills` is a link that leads out of the project.
     """
     target_dir = project_dir / ".claude" / "skills"
+    project_real = os.path.realpath(project_dir)
+    for folder in (project_dir / ".claude", target_dir):  # never write out of the project
+        if folder.is_symlink() and internal_link_target(folder, project_real) is None:
+            raise ArrError(
+                f"{folder} ist ein Verweis aus dem Projektordner hinaus; arr legt dort keine "
+                "Skill-Verweise an. Ersetze ihn durch einen echten Ordner im Projekt."
+            )
     skills_real = os.path.realpath(skills_dir)
     wanted = {s.name: s for s in skills}
     changed: list[str] = []

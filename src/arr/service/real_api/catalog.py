@@ -37,6 +37,8 @@ from arr.models import (
     is_placeholder,
 )
 from arr.plan.check import check as check_plan
+from arr.project_context import USER_AGENT_BLOCK, ContextIssue, context_issues
+from arr.project_context import has_block as block_has
 from arr.resolve import (
     _count_param,
     _short,
@@ -81,6 +83,7 @@ from arr.service.real_api.rundir import open_items
 from arr.skills import (
     _FRONTMATTER_RE,
     GROUP_FILE,
+    MAX_SKILL_FILE_BYTES,
     SKILL_FILE,
     SkillAudience,
     SkillCatalog,
@@ -89,6 +92,7 @@ from arr.skills import (
     check_research_skills,
     discover_skills,
     install_start_skills,
+    internal_link_target,
     read_text_file,
     skills_for_user_agent,
     start_skills_message,
@@ -98,8 +102,6 @@ from arr.skills import (
 )
 from arr.skills import SkillInfo as CoreSkill
 from arr.workfolder import (
-    USER_AGENT_BLOCK,
-    block_span,
     load_project_settings,
     load_workfolder_settings,
     os_reason,
@@ -559,25 +561,43 @@ class CatalogArea:
                 action=repair if repairable and not ok else None,
             )
 
+        try:
+            settings = load_project_settings(folder)
+        except ArrError:
+            settings = ProjectSettings()
         claude = folder / "CLAUDE.md"
         claude_text = ""
         has_block = False
         claude_problem = None
-        if claude.is_file():
+        lone: ContextIssue | None = None
+        link_out = claude.is_symlink() and (
+            internal_link_target(claude, os.path.realpath(folder)) is None
+        )
+        too_large = (
+            not link_out and claude.is_file() and claude.stat().st_size > MAX_SKILL_FILE_BYTES
+        )
+        if link_out:  # arr neither reads nor writes there („Reparieren“ skips it)
+            claude_problem = (
+                "Sie ist ein Verweis aus dem Projektordner hinaus oder ins Leere; arr prüft und "
+                "ändert sie nicht. Ersetze den Verweis durch eine Datei im Projekt."
+            )
+        elif too_large:  # the same limit as the tab: no reading, no scan
+            claude_problem = (
+                f"Sie ist größer als {MAX_SKILL_FILE_BYTES // 1024} KB; arr prüft sie nicht. "
+                "Kürze sie im Editor deiner Wahl."
+            )
+        elif claude.is_file():
             try:
                 claude_text = claude.read_text("utf-8")
-                has_block = block_span(claude_text, USER_AGENT_BLOCK) is not None
-            except ArrError as exc:
-                claude_problem = exc.message
+                # every kind: a lone mark makes the project knowledge unusable for runs
+                lone = next(iter(context_issues(claude_text)), None)
+                has_block = block_has(claude_text, USER_AGENT_BLOCK)
             except UnicodeDecodeError:
                 claude_problem = "Sie ist nicht in UTF-8 gespeichert. Speichere sie im Editor so."
             except OSError as exc:
                 reason = os_reason(exc)
                 claude_problem = f"{reason[0].upper()}{reason[1:]}. Prüfe die Rechte der Datei."
-        try:
-            settings = load_project_settings(folder)
-        except ArrError:
-            settings = ProjectSettings()
+        off = USER_AGENT_BLOCK in settings.context_blocks_off
         mcp, mcp_text = _mcp_state(folder / ".mcp.json")
         links, links_text = self._skill_links(folder, settings, catalog)
         agents = (folder / "AGENTS.md").is_file()
@@ -590,6 +610,20 @@ class CatalogArea:
                 repairable=False,
             )
             if claude_problem
+            else ProjectCheck(  # a lone mark is fixed in the editor, not by „Reparieren“
+                key="claude_md",
+                ok=False,
+                severity=Severity.WARNING,
+                message=f"CLAUDE.md: Marke ohne Partner in Zeile {lone.line}",
+                detail=lone.message,
+                action=Action(
+                    label="CLAUDE.md bearbeiten",
+                    url=f"/projekte/{folder.name}?ansicht=claude-md&bearbeiten=1",
+                ),
+            )
+            if lone is not None
+            else check("claude_md", True, "CLAUDE.md ohne arr-Block (bewusst aus)")
+            if off and not has_block and claude.is_file()
             else check(
                 "claude_md",
                 has_block,
@@ -623,7 +657,7 @@ class CatalogArea:
             name=folder.name,
             title=_project_title(claude_text, folder.name),
             path=str(folder),
-            setup_ok=has_block and mcp and links,
+            setup_ok=checks[0].ok and mcp and links,  # checks[0]: claude_md (also „bewusst aus“)
             size_bytes=size,
             modified_at=modified,
             runs=self._project_runs(folder.name),

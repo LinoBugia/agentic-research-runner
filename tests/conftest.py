@@ -93,3 +93,15 @@ def no_real_gatekeeper(
     monkeypatch.setattr("arr.runs.manager.default_gatekeeper_model", refuse)
     yield
     assert not asked, "Der echte Aufsichts-Agent wurde ohne live-Marker gerufen."
+
+
+@pytest.fixture(autouse=True)
+def no_real_program_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test starts Finder or VS Code: the starter of `real_api/projects.py` fails the test.
+
+    `test_api_projects_real.py` checks the real starter with `subprocess.run` replaced."""
+
+    def refuse(argv: object) -> None:
+        raise AssertionError(f"a test tried to start a program: {argv}")
+
+    monkeypatch.setattr("arr.service.real_api.projects._start", refuse)

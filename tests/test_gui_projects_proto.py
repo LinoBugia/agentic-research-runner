@@ -16,19 +16,13 @@ from test_gui_screens import _walk, page_html, see
 from test_gui_setup import real_user
 
 from arr.service.api_models import (
-    Action,
-    ProjectCheck,
-    ProjectInfo,
     SaveProjectContextRequest,
-    Severity,
 )
 from arr.service.gui.components import project_context
 from arr.service.gui.components.project_context import ProjectContextPanel
 from arr.service.gui.components.project_skills import ProjectSkillsPanel
 from arr.service.gui.components.skill_editor import install_editor_js
-from arr.service.gui.pages.projekte import NOT_YET_NOTE
 from arr.service.mock_api import MockApi
-from arr.service.real_api import RealApi
 
 CLOSE = "<!-- /arr:user-agent -->"
 EVIL = "<script>alert(1)</script>"
@@ -233,19 +227,6 @@ def wf(tmp_path: Path, arr_home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return make_workfolder(tmp_path)
 
 
-async def test_real_service_shows_the_parts_locked_without_error(wf: Path) -> None:
-    async with real_user(wf) as (user, _api):
-        for url in ("/projekte/demo", "/projekte/demo?ansicht=claude-md&bearbeiten=1"):
-            await user.open(url)
-            html = await see(user, NOT_YET_NOTE)
-            assert "Einrichtung" in html and "Mit Claude Code arbeiten" in html  # as before
-            assert 'class="tab-off"' in html and "Kommt im nächsten Schritt." in html
-            assert "banner err banner-sm" not in html and "Traceback" not in html
-            props = element_props(user, "open-vscode")
-            assert "disabled" in props and props.get("title") == "Kommt im nächsten Schritt."
-            assert "ctx-panel" not in html and "pskills" not in html
-
-
 async def test_repair_of_claude_md_in_the_service_is_a_button_that_repairs(wf: Path) -> None:
     claude = wf / "projects" / "demo" / "CLAUDE.md"
     claude.write_text("# Projekt: demo\n\nMein Wissen.\n", "utf-8")
@@ -258,40 +239,6 @@ async def test_repair_of_claude_md_in_the_service_is_a_button_that_repairs(wf: P
         text = claude.read_text("utf-8")
         assert text.startswith("# Projekt: demo\n\nMein Wissen.\n")
         assert "<!-- arr:user-agent -->" in text and "<!-- /arr:user-agent -->" in text
-
-
-class _FolderGone(RealApi):
-    """The service with a project whose folder is missing (a `folder` check, as in the mock)."""
-
-    async def list_projects(self) -> list[ProjectInfo]:
-        projects = await super().list_projects()
-        gone = ProjectCheck(
-            key="folder",
-            ok=False,
-            severity=Severity.ERROR,
-            message="demo fehlt unter projects.",
-            action=Action(label="Ordner suchen", url="/projekte/demo"),
-        )
-        return [
-            p.model_copy(update={"setup_ok": False, "checks": [gone, *p.checks]}) for p in projects
-        ]
-
-
-async def test_real_service_locks_the_parts_the_same_way_when_the_folder_is_missing(
-    wf: Path,
-) -> None:
-    api = _FolderGone(wf, base_url="http://test")
-    async with gui_user(api) as user:  # type: ignore[arg-type]
-        await api.start()
-        try:
-            await user.open("/projekte/demo?ansicht=skills")
-            html = await see(user, NOT_YET_NOTE)
-            assert 'class="tab-off"' in html and 'data-tab="skills"' not in html
-            assert "data-view-missing" not in html  # not the mock's „Nicht lesbar …“
-            assert "nicht prüfbar, solange der Ordner fehlt" in html  # the overview as before
-            assert "disabled" in element_props(user, "open-vscode")
-        finally:
-            await api.close()
 
 
 # --- A8: text from files and names only escaped --------------------------------------------------
@@ -330,7 +277,8 @@ async def test_names_titles_descriptions_and_claude_md_are_escaped() -> None:
         html = await see(user, "Skills für Claude Code")
         assert EVIL not in html and "&lt;script&gt;" in html
         aria = str(element_props(user, "ctx-text").get("aria-label"))
-        assert EVIL not in aria
+        # an attribute value set by Vue (no HTML), without entities (review B3)
+        assert aria == "Inhalt der CLAUDE.md von x" + EVIL
 
 
 # --- A9: the building blocks work without the project page ---------------------------------------
@@ -365,3 +313,16 @@ async def test_editor_and_skill_list_work_alone() -> None:
         assert "<!-- arr:user-agent -->" in area_value(user)
         user.find(marker="pskill-roundtable").trigger("change", True)
         await see(user, "Gespeichert: Auswahl, 4 von 7 aktiv.")
+
+
+async def test_a_skill_name_with_quotes_and_a_line_break_is_a_plain_value() -> None:
+    api = MockApi()
+    odd = 'a"b\nc'
+    for i, skill in enumerate(api.state.skills):
+        if skill.name == "latex-writeup":
+            api.state.skills[i] = skill.model_copy(update={"name": odd})
+    second = names(api)[1]
+    async with gui_user(api) as user:
+        await user.open(f"/projekte/{second}?ansicht=skills")
+        await see(user, "Skills für Claude Code")
+        assert odd in checkbox_states(user, "skill")  # the props dict holds the name as it is

@@ -141,9 +141,10 @@ class ContextEditor:
             self.outside_box = ui.element("div")
             self.area = NativeInput("textarea").props(
                 f'id="{self.dom_id}-text" rows="24" spellcheck="false" autocomplete="off" '
-                f'aria-label="Inhalt der CLAUDE.md von {esc(self.project)}" '
                 f'aria-describedby="{self.dom_id}-status"'
             )
+            # names as values, not through NiceGUI's props string (no escaping, no parser)
+            self.area._props["aria-label"] = f"Inhalt der CLAUDE.md von {self.project}"
             self.area.classes("ed-area")
             self.area.mark("ctx-text")
             on_value(self.area, self._typed)
@@ -390,6 +391,7 @@ class ProjectContextPanel:
         self.on_changed = on_changed
         self.ctx: ProjectContext | None = None
         self.editor: ContextEditor | None = None
+        self.holder: ui.element | None = None
 
     async def build(self, ctx: ProjectContext | None = None) -> bool:
         """Load (unless given) and build; False with a message if it cannot be read."""
@@ -403,7 +405,20 @@ class ProjectContextPanel:
                 ).mark("ctx-refused")
                 return False
         self.ctx = ctx
+        if self.holder is None:  # rebuilt in place after „Reparieren“
+            self.holder = ui.element("div")
+        self.holder.clear()
+        with self.holder:
+            self._fill(ctx)
+        return True
+
+    def _fill(self, ctx: ProjectContext) -> None:
+        if ctx.missing:
+            self._missing(ctx)
+            return
         with ui.element("section").classes("ctx-panel").mark("ctx-panel"):
+            # one dialog per page: the editor brings its own
+            self.dialog: ConfirmDialog | None = None if self.editing else ConfirmDialog()
             with ui.element("div").classes("card-head"):
                 raw(
                     f'<h3>CLAUDE.md</h3><span class="mono small faint">{esc(ctx.path)}</span>',
@@ -436,7 +451,33 @@ class ProjectContextPanel:
                 self.editor.build(ctx)
             else:
                 self.view = raw(context_view_html(ctx), tag="div")
-        return True
+
+    def _missing(self, ctx: ProjectContext) -> None:
+        """No CLAUDE.md: a sentence and „Reparieren“ (creates it from the template)."""
+        with ui.element("section").classes("ctx-panel").mark("ctx-panel"):
+            raw(f'<h3>CLAUDE.md</h3><span class="mono small faint">{esc(ctx.path)}</span>')
+            raw(
+                '<p class="small" data-ctx-missing>Dieses Projekt hat keine CLAUDE.md. '
+                "„Reparieren“ legt sie aus der Vorlage von arr an, mit dem arr-Block; deine "
+                "übrigen Dateien bleiben, wie sie sind.</p>"
+            )
+            status = raw("", tag="div", classes="small ed-status").props('role="status"')
+
+            async def repair() -> None:
+                try:
+                    result = await self.api.setup_project(self.project)
+                    fresh = await self.api.get_project_context(self.project)
+                except ApiException as exc:
+                    status.set_content(f'<span class="error">{esc(exc.error.message)}</span>')
+                    return
+                self.toast(result.message)
+                await self.build(fresh)
+                if self.on_changed is not None:
+                    outcome = self.on_changed(fresh)
+                    if isinstance(outcome, Awaitable):
+                        await outcome
+
+            button("Reparieren", repair, classes="btn btn-sm").mark("ctx-repair")
 
     # -- blocks ------------------------------------------------------------------------------
 
@@ -461,15 +502,14 @@ class ProjectContextPanel:
 
     def _block_row(self, block: ContextBlock, issue: Any) -> None:
         with ui.element("label").classes("ctx-row"):
-            box = ui.element("input").props(f'type="checkbox" data-block="{esc(block.kind)}"')
+            box = ui.element("input").props('type="checkbox"')
+            box._props["data-block"] = block.kind  # a value, not through the props string
             box.mark(f"block-{block.kind}")
             if block.present:
                 box.props("checked")
             if issue is not None:
-                box.props(
-                    f'disabled aria-disabled="true" title="Erst die Marke in Zeile {issue.line} '
-                    'korrigieren"'
-                )
+                box.props('disabled aria-disabled="true"')
+                box._props["title"] = f"Erst die Marke in Zeile {issue.line} korrigieren"
             else:
                 on_value(
                     box,
@@ -493,11 +533,33 @@ class ProjectContextPanel:
 
     async def _toggle(self, kind: str, present: bool) -> None:
         assert self.ctx is not None
-        title = next((b.title for b in self.ctx.blocks if b.kind == kind), kind)
+        block = next((b for b in self.ctx.blocks if b.kind == kind), None)
+        title = block.title if block is not None else kind
         if self.editor is not None and self.editor.dirty:
             self.status.set_content(f'<span class="warn-text">{esc(DIRTY_TEXT)}</span>')
             self._render_blocks()
             return
+        if not present and block is not None and block.changed:
+            # switching on later inserts arr's text: ask before changes in the block are lost
+            dialog = self.dialog or (self.editor.dialog if self.editor is not None else None)
+            assert dialog is not None
+            dialog.show(
+                f"Abschnitt „{title}“ ausschalten?",
+                [
+                    "Der Block wurde geändert. Beim Ausschalten gehen diese Änderungen verloren.",
+                    "Einschalten setzt später die Fassung von arr ein.",
+                    "Der übrige Text der CLAUDE.md bleibt, wie er ist.",
+                ],
+                "Abschnitt ausschalten",
+                lambda _v: self._switch(kind, title, present=False),
+            )
+            # after `show` (it needs the clicked box): the box stays checked until confirmed
+            self._render_blocks()
+            return
+        await self._switch(kind, title, present=present)
+
+    async def _switch(self, kind: str, title: str, *, present: bool) -> None:
+        assert self.ctx is not None
         version = self.editor.version if self.editor is not None else self.ctx.version
         try:
             ctx = await self.api.set_project_block(

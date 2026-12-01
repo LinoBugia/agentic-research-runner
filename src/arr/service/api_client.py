@@ -473,33 +473,37 @@ class ApiClient(Protocol):
         ...
 
     async def get_project_context(self, name: str) -> ProjectContext:
-        """The CLAUDE.md of a project with arr's blocks (W4c-02 prototype)."""
+        """The CLAUDE.md of a project with arr's blocks (W4c-06)."""
         ...
 
     async def save_project_context(
         self, name: str, request: SaveProjectContextRequest
     ) -> ProjectContext:
-        """Save the CLAUDE.md; a version changed outside is a `conflict` (W4c-02 prototype)."""
+        """Save the CLAUDE.md; a version changed outside is a `conflict` (W4c-06)."""
         ...
 
     async def set_project_block(
         self, name: str, kind: str, request: SetContextBlockRequest
     ) -> ProjectContext:
-        """Insert one of arr's blocks at the end or take it out (W4c-02 prototype)."""
+        """Insert one of arr's blocks at the end or take it out (W4c-06)."""
         ...
 
     async def get_project_skills(self, name: str) -> ProjectSkills:
-        """The skills Claude Code gets in a project (W4c-02 prototype)."""
+        """The skills Claude Code gets in a project (W4c-06)."""
         ...
 
     async def set_project_skills(
         self, name: str, request: SetProjectSkillsRequest
     ) -> ProjectSkills:
-        """Choose all skills or a list for Claude Code in a project (W4c-02 prototype)."""
+        """Choose all skills or a list for Claude Code in a project (W4c-06)."""
         ...
 
     async def open_project_in_vscode(self, name: str) -> OpenFolderResult:
-        """Open the project folder in VS Code; the path comes from arr (W4c-02 prototype)."""
+        """Open the project folder in VS Code; the path comes from arr (W4c-06)."""
+        ...
+
+    async def open_project_folder(self, name: str) -> OpenFolderResult:
+        """Show the project folder in the Finder; the path comes from arr (W4c-06)."""
         ...
 
     async def get_skill_file(self, name: str, path: str) -> SkillFile:
