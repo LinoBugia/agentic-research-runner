@@ -2849,6 +2849,9 @@ class ActionInfo(ApiModel):
     skills: list[str] = Field(default_factory=list)
     turns: int = Field(default=3, ge=1)
     task: str = ""
+    skills_unusable: list[str] = Field(
+        default_factory=list, description="Skills of `skills` that are missing or broken"
+    )
     issues: list[ActionIssue] = Field(default_factory=list)
     valid: bool = True
     size: int = Field(default=0, ge=0)

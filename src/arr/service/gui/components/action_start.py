@@ -129,7 +129,7 @@ def start_defaults(
         model=std.model if std else None,
         auth=std.auth if std else None,
         effort=std.effort if std else None,
-        skills=list(action.skills),
+        skills=[n for n in action.skills if n not in action.skills_unusable],
         wall_time_s=settings.limits.wall_time_s or 7200,
         turns_per_agent=settings.limits.turns_per_agent or 40,
         budget_usd=settings.limits.budget_usd or 20.0,
@@ -183,9 +183,9 @@ class ActionStartMask:
         await self._load_lists()
         # a tool skill of the action that is missing or broken is no standard: it stays out
         # (shown unchecked and locked, with the way out; Entscheidung 14 of the user)
-        usable = {s.name for s in self.tool_skills if s.valid}
+        unusable = set(action.skills_unusable)
         defaults = defaults.model_copy(
-            update={"skills": [n for n in defaults.skills if n in usable]}
+            update={"skills": [n for n in defaults.skills if n not in unusable]}
         )
         self.standard = defaults
         self.req = defaults.model_dump()
@@ -570,7 +570,7 @@ class ActionStartMask:
         if not self.tool_skills:
             raw('<span class="help">Keine Werkzeug-Skills im Workfolder.</span>', tag="span")
         known = {s.name for s in self.tool_skills}
-        missing = [name for name in action.skills if name not in known]
+        missing = [name for name in action.skills_unusable if name not in known]
         with ui.element("div").classes("act-skills"):
             for name in missing:  # named by the action, not in the workfolder
                 self._locked_skill(name, from_action=True)

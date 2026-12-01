@@ -1,10 +1,10 @@
-"""Actions of `MockApi` (prototype, research-docs/11 §3, §4): sample files, their check, the
-input sources of the sample projects and runs, and the start preview.
+"""Actions of `MockApi` (research-docs/11 §3, §4): sample files, the input sources of the
+sample projects and runs, and the start preview.
 
-An action is one Markdown file with a YAML head (`<name>.md`, 11 §4.1). The head is read with
-ruamel's safe loader, limited in size and depth (`too_nested`); the hardened reader of the
-service comes after the prototype. Nothing here touches a folder or starts a run: the files
-live in `MockApi.state.action_texts`, the preview only says what a start would do.
+An action is one Markdown file with a YAML head (`<name>.md`, 11 §4.1). The files are checked
+by the same reader as at the service (`arr.actions`); this module only keeps them in memory
+(`MockApi.state.action_texts`). Nothing here touches a folder or starts a run: the preview only
+says what a start would do.
 
 Projects and runs come from the state of `MockApi`, so every data set works. The file tree of
 a project and the phases and submissions of runs without their own are sample values of this

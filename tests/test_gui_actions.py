@@ -694,3 +694,22 @@ async def test_a_broken_skill_of_the_action_does_not_block_the_start(api: MockAp
         start = html.index('data-mark="preview"')
         preview = html[start : html.index("</section>", start)]
         assert "Skills: sympy-check" in preview and "latex-writeup" not in preview
+
+
+async def test_the_list_counts_only_errors_not_hints(api: MockApi) -> None:
+    """B6 of W4c-03: one error and one hint give „⚠ 1“."""
+    file = await api.get_action_file("pruefen")
+    text = file.content.replace("[sympy-check]", "[sympy-check, latex-writeup]").replace(
+        "turns: 1", "turns: 0"
+    )
+    saved = await api.save_action_file(
+        "pruefen", SaveActionFileRequest(content=text, version=file.version)
+    )
+    assert len(saved.action.issues) == 2 and not saved.action.valid
+    async with gui_user(api) as user:
+        await user.open("/actions/pruefen")
+        html = await see(user, 'aria-label="pruefen, ungültig"')
+        start = html.index('aria-label="pruefen, ungültig"')
+        item = html[start : html.index("</a>", start)]
+        assert "warning</span>1</span>" in item
+        assert "1 Fehler" in html

@@ -242,14 +242,14 @@ def test_a_deep_head_is_refused_before_it_is_parsed(monkeypatch: pytest.MonkeyPa
         "- &a x",
         "x: [&a 1, *a]",
         "x: {a: *b}",
-        "x:\n" + "".join(f"{'  ' * i}a{i}:\n" for i in range(1, 9)) + "      " * 2 + "  b: 1",
+        "x:\n  a1:\n    a2:\n      a3:\n        a4: 1",
     ],
 )
 def test_anchors_aliases_and_deep_indentation_are_refused(head: str) -> None:
     action, problems = check_action_text("t", f"---\n{head}\n---\nA\n", tool_skills=())
     assert action is None
     assert problems[0].line == 2
-    assert "Anker" in problems[0].message or "eingerückt" in problems[0].message
+    assert "Anker" in problems[0].message or "zu tief verschachtelt" in problems[0].message
 
 
 @pytest.mark.parametrize(
@@ -300,3 +300,107 @@ def test_a_missing_or_broken_skill_is_a_hint_and_the_action_stays_usable(wf: Pat
     assert "Den Skill „fehlt-x“ gibt es im Workfolder nicht" in messages[1][2]
     action = load_action(wf, "mit", catalog(wf))
     assert action.skills == ("sympy-check", "fehlt-x")
+
+
+# --- Nacharbeit W4c-03.1 ------------------------------------------------------------------------
+
+DEEP = "[" * 2600 + "]" * 2600
+TRICKS = {
+    "block-text": 'description: |\n  "\n',
+    "continuation": 'description: Text\n  "weiter\n',
+    "block-folded": "description: >\n  'offen\n",
+}
+
+
+@pytest.mark.parametrize("trick", sorted(TRICKS))
+@pytest.mark.parametrize("payload", ["deep", "anchor"])
+def test_quotes_in_block_texts_do_not_switch_off_the_pre_scan(
+    trick: str, payload: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B1: a lone quote in a block text or a continuation line once hid the rest of the head
+    from the pre-scan; 2600 brackets reached ruamel and an anchor made a valid action."""
+    rest = f"x: {DEEP}\n" if payload == "deep" else "submission: &s {{ format: text }}\nx: *s\n"
+    rest = rest.replace("{{", "{").replace("}}", "}")
+    head = f"name: t\n{TRICKS[trick]}{rest}"
+    calls: list[str] = []
+    real = actions.YAML
+
+    class Counting(real):  # type: ignore[misc, valid-type]
+        def load(self, stream):  # noqa: ANN001, ANN202
+            calls.append("load")
+            return super().load(stream)
+
+    monkeypatch.setattr(actions, "YAML", Counting)
+    small = GOOD.format(name="t")
+
+    def timed(text: str) -> float:
+        start = time.perf_counter()
+        for _ in range(5):
+            check_action_text("t", text, tool_skills={"sympy-check"})
+        return time.perf_counter() - start
+
+    small_s = timed(small)
+    calls.clear()
+    action, problems = check_action_text("t", f"---\n{head}---\nA\n", tool_skills=())
+    assert action is None
+    words = "zu tief verschachtelt" if payload == "deep" else "YAML-Anker oder Verweis"
+    assert words in problems[0].message and problems[0].line == 2
+    assert calls == []  # refused before it was built
+    assert timed(f"---\n{head}---\nA\n") < 20 * small_s + 0.05
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        '"Klammern [a [b]] und {c}, & und * im Text"',
+        "Klammern [a] und & * ohne Anführungszeichen",
+        "|\n  Block mit \" und ' und [ und &x\n  zweite Zeile",
+        "Fortsetzung mit\n  \" und ' darin",
+        "'*stern* &amp in einfachen'",
+    ],
+)
+def test_flat_heads_with_special_characters_stay_valid(description: str) -> None:
+    text = GOOD.format(name="t").replace("description: Ein Test", f"description: {description}")
+    action, problems = check_action_text("t", text, tool_skills={"sympy-check"})
+    assert problems == [] and action is not None, problems
+
+
+def test_action_names_its_unusable_skills(wf: Path) -> None:
+    """B3: `skills` stays the list of the file, `skills_unusable` names what a start leaves
+    out."""
+    (wf / "skills" / "latex-writeup" / "SKILL.md").write_text("kein Kopf", "utf-8")
+    put(
+        wf,
+        "mit",
+        GOOD.format(name="mit").replace("[sympy-check]", "[sympy-check, latex-writeup, nix]"),
+    )
+    action = load_action(wf, "mit", catalog(wf))
+    assert action.skills == ("sympy-check", "latex-writeup", "nix")
+    assert action.skills_unusable == ("latex-writeup", "nix")
+    assert load_action(wf, "pruefen", catalog(wf)).skills_unusable == ()
+
+
+@pytest.mark.parametrize("kind", ["link", "file"])
+def test_a_new_workfolder_with_a_wrong_actions_entry_stays_empty(tmp_path: Path, kind: str) -> None:
+    """B4: refused before anything is created."""
+    root = tmp_path / "neu"
+    root.mkdir()
+    if kind == "link":
+        (tmp_path / "ziel").mkdir()
+        (root / ACTIONS_DIR).symlink_to(tmp_path / "ziel", target_is_directory=True)
+    else:
+        (root / ACTIONS_DIR).write_text("x", "utf-8")
+    with pytest.raises(ArrError, match="ist ein Link oder kein Ordner"):
+        init_workfolder(root)
+    assert sorted(p.name for p in root.iterdir()) == [ACTIONS_DIR]
+    if kind == "link":
+        assert list((tmp_path / "ziel").iterdir()) == []
+
+
+def test_a_file_name_in_another_case_is_neither_listed_nor_read(wf: Path) -> None:
+    """B5: on a file system without case `Upper.md` would answer to `upper`; only the entry
+    with exactly this name counts (on Linux the case does not arise: nothing breaks)."""
+    (wf / ACTIONS_DIR / "Upper.md").write_text(GOOD.format(name="upper"), "utf-8")
+    assert "upper" not in by_name(wf)
+    with pytest.raises(ArrError, match="gibt es im Workfolder nicht"):
+        load_action(wf, "upper", catalog(wf))

@@ -3,14 +3,16 @@
 
 import ast
 import os
+from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 
 import pytest
 from run_kit import write_profiles
 from test_gui_actions import page_html, see
 from test_gui_real import real_user
 
-from arr.actions import ACTIONS_DIR, START_ACTIONS
+from arr.actions import ACTIONS_DIR, MAX_ACTION_BYTES, START_ACTIONS
 from arr.service.api_models import (
     ActionStartRequest,
     ApiException,
@@ -300,3 +302,109 @@ async def test_a_linked_folder_shows_its_sentence(wf: Path, tmp_path: Path) -> N
         await user.open("/actions")
         html = await see(user, "ist ein Link oder kein Ordner")
         assert "Traceback" not in html and str(target) not in page_html(user)
+
+
+# --- Nacharbeit W4c-03.1 ------------------------------------------------------------------------
+
+POISON = """---
+name: gift
+description: "<script>alert(1)</script> <img src=x onerror=alert(2)> [k](javascript:alert(3))"
+submission: { format: decision, choices: ["<svg onload=alert(4)>", "<iframe src=x>"] }
+inputs: ["<b onmouseover=alert(5)>"]
+skills: ["<img src=y onerror=alert(6)>"]
+"<script>alert(7)</script>": x
+---
+<script>alert(8)</script> <img src=z onerror=alert(9)> [link](javascript:alert(10))
+"""
+POISON_FORMAT = POISON.replace(
+    'decision, choices: ["<svg onload=alert(4)>", "<iframe src=x>"]', '"<svg onload=alert(11)>"'
+).replace("name: gift", "name: gift2")
+FOREIGN = {"script", "img", "svg", "iframe"}
+
+
+class _Tags(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.tags: list[str] = []
+        self.on: list[str] = []
+        self.links: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.append(tag)
+        self.on += [name for name, _v in attrs if name.startswith("on")]
+        self.links += [v or "" for name, v in attrs if name == "href"]
+
+
+def parsed(user: Any) -> _Tags:
+    from test_gui_actions import _walk
+
+    found = _Tags()
+    with user.client:
+        for node in _walk(user.client.layout):
+            content = getattr(node, "content", None)
+            if isinstance(content, str) and content:
+                one = _Tags()  # one parser per fragment: none hides the next one
+                one.feed(content)
+                one.close()
+                found.tags += one.tags
+                found.on += one.on
+                found.links += one.links
+    return found
+
+
+async def test_text_from_action_files_reaches_the_page_only_escaped(wf: Path) -> None:
+    """B2: list, overview, the check and the tab „Datei“ with a poisoned file, read with an
+    HTML parser: no foreign tags, no `on…` attributes, no `javascript:` links."""
+    (wf / ACTIONS_DIR / "gift.md").write_text(POISON, "utf-8")
+    (wf / ACTIONS_DIR / "gift2.md").write_text(POISON_FORMAT, "utf-8")
+    async with real_user(wf) as (user, _api):
+        for path in ("/actions/gift", "/actions/gift?tab=datei", "/actions/gift2"):
+            await user.open(path)
+            await see(user, "gift")
+            await see(user, "Unbekannt")  # the check speaks about the poisoned keys
+            tags = parsed(user)
+            assert not FOREIGN & set(tags.tags), (path, tags.tags)
+            assert tags.on == [], path
+            assert not [h for h in tags.links if h.lower().startswith("javascript")], path
+            html = page_html(user)
+            assert "&lt;script&gt;" in html, path
+            if "tab=datei" not in path:  # the overview stands, with the description as text
+                start = html.index('data-mark="action-overview"')
+                overview = html[start : html.index("</dl>", start)]
+                assert "&lt;img src=x onerror=alert(2)&gt;" in overview, path
+
+
+async def test_saving_over_the_size_limit_is_invalid(api: RealApi, wf: Path) -> None:
+    """B6: the limit of an action file also when saving."""
+    file = await api.get_action_file("ideen")
+    with pytest.raises(ApiException) as error:
+        await api.save_action_file(
+            "ideen",
+            SaveActionFileRequest(content="x" * (MAX_ACTION_BYTES + 1), version=file.version),
+        )
+    assert error.value.error.code is ErrorCode.INVALID and "zu groß" in error.value.error.message
+    assert (await api.get_action_file("ideen")).content == file.content
+
+
+async def test_a_case_variant_is_not_read_and_named_when_creating(api: RealApi, wf: Path) -> None:
+    """B5: only the entry with exactly this name counts; creating names the file that blocks."""
+    (wf / ACTIONS_DIR / "Upper.md").write_text("---\nname: upper\n---\nX\n", "utf-8")
+    no_case = (wf / ACTIONS_DIR / "upper.md").exists()  # a file system without case
+    assert "upper" not in [a.name for a in await api.list_actions()]
+    if no_case:
+        with pytest.raises(ApiException) as error:
+            await api.get_action_file("upper")
+        assert error.value.error.code is ErrorCode.NOT_FOUND
+        with pytest.raises(ApiException) as error:
+            await api.create_action(CreateActionRequest(name="upper"))
+        assert "gibt es schon als Datei Upper.md" in error.value.error.message
+    else:
+        created = await api.create_action(CreateActionRequest(name="upper"))
+        assert created.action.valid
+
+
+@pytest.mark.parametrize("mark", ["‮", "‏", "⁦", "؜"])
+async def test_new_action_refuses_direction_marks(api: RealApi, mark: str) -> None:
+    with pytest.raises(ApiException) as error:
+        await api.create_action(CreateActionRequest(name="neu", description=f"abc{mark}def"))
+    assert "Richtungszeichen" in error.value.error.message

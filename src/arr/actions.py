@@ -54,9 +54,9 @@ TURNS_MAX = 20
 DESCRIPTION_MAX = 300
 MAX_HEAD_BYTES = 8 * 1024
 MAX_HEAD_DEPTH = 4
-"""Brackets `[` `{` inside each other; a flat head needs two."""
-MAX_HEAD_INDENT = 12
-"""Columns of indentation; a head needs two levels at most."""
+"""Collections inside each other (block and flow); a flat head needs two."""
+MAX_RAW_DEPTH = 32
+"""Brackets `[` `{` inside each other in the raw head, counted regardless of quotes."""
 MAX_ACTION_BYTES = 256 * 1024
 MAX_ACTIONS = 500
 """The list reads at most this many files; beyond it a hint, no long wait."""
@@ -83,6 +83,8 @@ _GERMAN_KINDS = {
     "protokoll": "transcript",
 }
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+_BIDI = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+"""Direction marks and overrides: they reorder what you see (e.g. U+202E)."""
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
 _LINK_ERRNOS = {errno.ELOOP, errno.EMLINK}
@@ -121,6 +123,9 @@ class Action:
     skills: tuple[str, ...] = ()
     turns: int = DEFAULT_TURNS
     task: str = ""
+    skills_unusable: tuple[str, ...] = ()
+    """Skills of `skills` the workfolder does not have or that are broken (each with a hint):
+    a start leaves them out."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +152,7 @@ class ActionDraft:
     skills: tuple[str, ...] = ()
     turns: int = DEFAULT_TURNS
     task: str = ""
+    skills_unusable: tuple[str, ...] = ()
     problems: tuple[ActionProblem, ...] = ()
     size: int = 0
 
@@ -162,6 +168,7 @@ class ActionDraft:
             skills=self.skills,
             turns=self.turns,
             task=self.task,
+            skills_unusable=self.skills_unusable,
         )
 
 
@@ -278,57 +285,56 @@ def read_action_text(name: str, text: str, skills: SkillSets) -> ActionDraft:
     return ActionDraft(**values, problems=tuple(problems))
 
 
+_TOO_DEEP = "Der Kopf ist zu tief verschachtelt. Er braucht nur flache Einträge wie name: pruefen."
+_ANCHOR = (
+    "Der Kopf enthält einen YAML-Anker oder Verweis („&“ oder „*“ am Anfang eines Werts). "
+    "Schreib den Wert aus oder setze ihn in Anführungszeichen."
+)
+_OPENING = frozenset(
+    {
+        "BlockMappingStartToken",
+        "BlockSequenceStartToken",
+        "FlowMappingStartToken",
+        "FlowSequenceStartToken",
+    }
+)
+_CLOSING = frozenset({"BlockEndToken", "FlowMappingEndToken", "FlowSequenceEndToken"})
+
+
 def _scan_head(head: str) -> str | None:
-    """Why the head is refused before parsing, or None: too deep, too indented, or with an
-    anchor or alias (`&x`, `*x` at the start of a value). Quoted text is skipped."""
+    """Why the head is refused before it is built, or None.
+
+    Two walls, neither of them fooled by quotes, block texts or continuation lines: first the
+    brackets are counted in the raw text, regardless of quotes (`MAX_RAW_DEPTH`, generous, so
+    no flat head with brackets in its text is refused); then the tokens of ruamel's scanner,
+    which builds nothing and does not recurse: nesting deeper than `MAX_HEAD_DEPTH`, an anchor
+    or an alias stops it at once. A head the scanner cannot read is left to the parser, which
+    reports it with its line.
+    """
     depth = 0
-    quote = ""
-    start = True  # at the start of a value: an `&` or `*` here is YAML, not text
-    for line in head.split("\n"):
-        indent = len(line) - len(line.lstrip(" "))
-        if indent > MAX_HEAD_INDENT and line.strip() and not quote:
-            return "Der Kopf ist zu tief eingerückt. Er braucht nur flache Einträge wie name: x."
-        start = True
-        i = 0
-        while i < len(line):
-            ch = line[i]
-            if quote:
-                if quote == '"' and ch == "\\":
-                    i += 2
-                    continue
-                if ch == quote:
-                    if quote == "'" and line[i + 1 : i + 2] == "'":
-                        i += 2
-                        continue
-                    quote = ""
-                i += 1
-                continue
-            if ch == "#" and (i == 0 or line[i - 1] in " \t"):
-                break  # a comment
-            if start and ch in "'\"":
-                quote = ch
-                start = False
-            elif start and ch in "&*" and line[i + 1 : i + 2] not in ("", " ", "\t"):
-                return (
-                    "Der Kopf enthält einen YAML-Anker oder Verweis („&“ oder „*“ am Anfang "
-                    "eines Werts). Schreib den Wert aus oder setze ihn in Anführungszeichen."
-                )
-            elif ch in "[{":
+    for ch in head:
+        if ch in "[{":
+            depth += 1
+            if depth > MAX_RAW_DEPTH:
+                return _TOO_DEEP
+        elif ch in "]}":
+            depth = max(0, depth - 1)
+    depth = 0
+    try:
+        for token in YAML(typ="rt").scan(head):
+            kind = type(token).__name__
+            if kind in ("AnchorToken", "AliasToken"):
+                return _ANCHOR
+            if kind in _OPENING:
                 depth += 1
                 if depth > MAX_HEAD_DEPTH:
-                    return (
-                        "Der Kopf ist zu tief verschachtelt. Er braucht nur flache Einträge "
-                        "wie name: pruefen."
-                    )
-                start = True
-            elif ch in "]}":
-                depth = max(0, depth - 1)
-                start = False
-            elif ch == "," or (ch in ":-" and line[i + 1 : i + 2] in ("", " ", "\t")):
-                start = True
-            elif ch not in " \t":
-                start = False
-            i += 1
+                    return _TOO_DEEP
+            elif kind in _CLOSING:
+                depth -= 1
+    except YAMLError:
+        return None
+    except RecursionError:
+        return _TOO_DEEP
     return None
 
 
@@ -432,7 +438,7 @@ def _check_head(
 
     values["submission"] = _check_submission(data, problems, line)
     values["inputs"] = _check_inputs(data, problems, line)
-    values["skills"] = _check_skills(data, problems, line, skills)
+    values["skills"], values["skills_unusable"] = _check_skills(data, problems, line, skills)
 
     turns = data.get("turns", DEFAULT_TURNS)
     if isinstance(turns, bool) or not isinstance(turns, int) or not 1 <= turns <= TURNS_MAX:
@@ -567,7 +573,8 @@ def _check_inputs(data: dict[Any, Any], problems: _Problems, line: Any) -> tuple
 
 def _check_skills(
     data: dict[Any, Any], problems: _Problems, line: Any, skills: SkillSets
-) -> tuple[str, ...]:
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The skills of the file and those of them the workfolder cannot give."""
     raw = data.get("skills", [])
     if raw is None:
         raw = []
@@ -578,8 +585,9 @@ def _check_skills(
             "skills: [].",
             "skills",
         )
-        return ()
+        return (), ()
     out: list[str] = []
+    unusable: list[str] = []
     for value in raw:
         word = str(value)
         if word in out:
@@ -595,6 +603,7 @@ def _check_skills(
             )
         elif word in skills.broken:
             out.append(word)
+            unusable.append(word)
             problems.hint(
                 line("skills"),
                 f"Der Skill „{word}“ ist ungültig. Repariere ihn unter Skills oder nimm ihn aus "
@@ -610,6 +619,7 @@ def _check_skills(
             )
         else:
             out.append(word)
+            unusable.append(word)
             guess = _suggest(word, sorted(skills.tools))
             way = f"Meintest du „{guess}“? " if guess else ""
             problems.hint(
@@ -618,12 +628,19 @@ def _check_skills(
                 "oder nimm ihn aus der Action; ein Start lässt ihn bis dahin weg.",
                 "skills",
             )
-    return tuple(out)
+    return tuple(out), tuple(unusable)
 
 
 # --------------------------------------------------------------------------------------------
 # Reading the folder without following links or blocking
 # --------------------------------------------------------------------------------------------
+
+
+def _reason(exc: OSError) -> str:
+    """The cause of an `OSError` in German (`strerror` is English)."""
+    from arr.workfolder import os_reason  # here: arr.workfolder imports this module
+
+    return os_reason(exc)
 
 
 class ActionFileError(ArrError):
@@ -646,7 +663,7 @@ def open_actions_dir(workfolder: str | Path, *, create: bool = False) -> int | N
     try:
         base = os.open(Path(workfolder), os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0))
     except OSError as exc:
-        raise ActionFileError(f"Der Workfolder ist nicht lesbar ({exc.strerror or exc}).") from None
+        raise ActionFileError(f"Der Workfolder ist nicht lesbar ({_reason(exc)}).") from None
     try:
         if create:
             with contextlib.suppress(FileExistsError):
@@ -658,16 +675,35 @@ def open_actions_dir(workfolder: str | Path, *, create: bool = False) -> int | N
         if exc.errno in (*_LINK_ERRNOS, errno.ENOTDIR):
             raise ActionFileError(ACTIONS_LINK) from None
         raise ActionFileError(
-            f"Der Ordner {ACTIONS_DIR} ist nicht lesbar ({exc.strerror or exc})."
+            f"Der Ordner {ACTIONS_DIR} ist nicht lesbar ({_reason(exc)})."
         ) from None
     finally:
         os.close(base)
 
 
-def read_action_bytes(folder: int, name: str) -> bytes:
-    """The bytes of `<name>.md` in the open folder: a regular file of at most
-    `MAX_ACTION_BYTES`, no link, no FIFO. Raises `FileNotFoundError` or `ActionFileError`."""
+def entry_named(folder: int, name: str) -> str | None:
+    """The entry of the open folder that is `<name>.md` on this file system: the name itself,
+    another spelling on a file system without case (e.g. `Upper.md` for `upper`), or None."""
     file = name + SUFFIX
+    try:
+        os.stat(file, dir_fd=folder, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    entries = os.listdir(folder)
+    if file in entries:
+        return file
+    folded = file.casefold()
+    return next((e for e in entries if e.casefold() == folded), file)
+
+
+def read_action_bytes(folder: int, name: str, *, listed: bool = False) -> bytes:
+    """The bytes of `<name>.md` in the open folder: a regular file of at most
+    `MAX_ACTION_BYTES`, no link, no FIFO. Only the entry with exactly this name counts (a file
+    the list does not show is not read either). `listed`: the caller took the name from the
+    folder's list. Raises `FileNotFoundError` or `ActionFileError`."""
+    file = name + SUFFIX
+    if not listed and entry_named(folder, name) != file:
+        raise FileNotFoundError(file)
     info = os.stat(file, dir_fd=folder, follow_symlinks=False)
     if stat.S_ISLNK(info.st_mode):
         raise ActionFileError(
@@ -687,7 +723,7 @@ def read_action_bytes(folder: int, name: str) -> bytes:
             raise ActionFileError(f"{file} ist ein Link. arr folgt dort keinen Links.") from None
         if isinstance(exc, FileNotFoundError):
             raise
-        raise ActionFileError(f"{file} ist nicht lesbar ({exc.strerror or exc}).") from None
+        raise ActionFileError(f"{file} ist nicht lesbar ({_reason(exc)}).") from None
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
@@ -701,7 +737,7 @@ def read_action_bytes(folder: int, name: str) -> bytes:
                 break
             data += chunk
     except OSError as exc:
-        raise ActionFileError(f"{file} ist nicht lesbar ({exc.strerror or exc}).") from None
+        raise ActionFileError(f"{file} ist nicht lesbar ({_reason(exc)}).") from None
     finally:
         os.close(fd)
     if len(data) > MAX_ACTION_BYTES:
@@ -735,14 +771,14 @@ def action_names(folder: int) -> list[str]:
     return sorted(names)
 
 
-def _draft(folder: int, name: str, skills: SkillSets) -> ActionDraft:
+def _draft(folder: int, name: str, skills: SkillSets, *, listed: bool = False) -> ActionDraft:
     try:
-        data = read_action_bytes(folder, name)
+        data = read_action_bytes(folder, name, listed=listed)
         text = decode_action(name, data)
     except ActionFileError as exc:
         return ActionDraft(name=name, problems=(ActionProblem(line=None, message=exc.message),))
     except OSError as exc:
-        message = f"{name}{SUFFIX} ist nicht lesbar ({exc.strerror or exc})."
+        message = f"{name}{SUFFIX} ist nicht lesbar ({_reason(exc)})."
         return ActionDraft(name=name, problems=(ActionProblem(line=None, message=message),))
     return read_action_text(name, text, skills)
 
@@ -760,7 +796,7 @@ def discover_actions(
         return out
     try:
         names = action_names(folder)
-        out.extend(_draft(folder, name, skills) for name in names[:limit])
+        out.extend(_draft(folder, name, skills, listed=True) for name in names[:limit])
         out.more = max(0, len(names) - limit)
     finally:
         os.close(folder)
@@ -776,8 +812,9 @@ def read_action(workfolder: str | Path, name: str, catalog: SkillCatalog) -> Act
     if folder is None:
         raise FileNotFoundError(name)
     try:
-        os.stat(name + SUFFIX, dir_fd=folder, follow_symlinks=False)
-        return _draft(folder, name, skill_sets(catalog))
+        if entry_named(folder, name) != name + SUFFIX:
+            raise FileNotFoundError(name)
+        return _draft(folder, name, skill_sets(catalog), listed=True)
     finally:
         os.close(folder)
 
@@ -818,10 +855,14 @@ def check_description(description: str) -> str | None:
     surrogates)."""
     if len(description) > DESCRIPTION_MAX:
         return f"Die Beschreibung ist zu lang (höchstens {DESCRIPTION_MAX} Zeichen)."
-    if _CONTROL.search(description) or any(0xD800 <= ord(ch) <= 0xDFFF for ch in description):
+    if (
+        _CONTROL.search(description)
+        or _BIDI.search(description)
+        or any(0xD800 <= ord(ch) <= 0xDFFF for ch in description)
+    ):
         return (
-            "Die Beschreibung enthält Steuerzeichen oder unvollständige Zeichen. Schreib sie "
-            "als einfachen Text, ohne Tabulator und Zeilenumbruch."
+            "Die Beschreibung enthält Steuerzeichen, Richtungszeichen oder unvollständige "
+            "Zeichen. Schreib sie als einfachen Text; Zeilenumbrüche werden zu Leerzeichen."
         )
     return None
 
@@ -895,7 +936,7 @@ def install_start_actions(
                 made = create_new_file(folder, name, start_action_text(name).encode("utf-8"))
             except OSError as exc:
                 raise ActionFileError(
-                    f"Die Start-Action „{name}“ ließ sich nicht anlegen ({exc.strerror or exc}). "
+                    f"Die Start-Action „{name}“ ließ sich nicht anlegen ({_reason(exc)}). "
                     f"Prüfe die Rechte im Ordner {ACTIONS_DIR}."
                 ) from None
             (created if made else existing).append(name)

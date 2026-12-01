@@ -21,6 +21,7 @@ from pathlib import Path
 
 from arr.actions import (
     ACTIONS_DIR,
+    MAX_ACTION_BYTES,
     SUFFIX,
     ActionDraft,
     ActionFileError,
@@ -29,6 +30,7 @@ from arr.actions import (
     create_new_file,
     decode_action,
     discover_actions,
+    entry_named,
     install_start_actions,
     new_action_text,
     open_actions_dir,
@@ -52,7 +54,8 @@ from arr.service.api_models import (
     Severity,
     StartActionsResult,
 )
-from arr.skills import MAX_SKILL_FILE_BYTES, discover_skills
+from arr.skills import discover_skills
+from arr.workfolder import os_reason
 
 START_LATER = "Der Start von Actions folgt im nächsten Schritt."
 MAX_LISTED = 500
@@ -78,6 +81,7 @@ def action_info(draft: ActionDraft) -> ActionInfo:
         skills=list(draft.skills),
         turns=draft.turns,
         task=draft.task,
+        skills_unusable=list(draft.skills_unusable),
         issues=[
             ActionIssue(
                 line=p.line,
@@ -132,10 +136,10 @@ def _encode(name: str, text: str) -> bytes:
         data = text.encode("utf-8", errors="strict")
     except UnicodeEncodeError:
         raise _invalid(no_text, "content") from None
-    if len(data) > MAX_SKILL_FILE_BYTES:
+    if len(data) > MAX_ACTION_BYTES:
         raise _invalid(
             f"{name}{SUFFIX} wäre zu groß ({len(data) // 1024} KB, höchstens "
-            f"{MAX_SKILL_FILE_BYTES // 1024} KB). Kürze den Auftrag.",
+            f"{MAX_ACTION_BYTES // 1024} KB). Kürze den Auftrag.",
             "content",
         )
     return data
@@ -143,9 +147,7 @@ def _encode(name: str, text: str) -> bytes:
 
 def _os_failed(name: str, exc: OSError, what: str = "speichern") -> ApiException:
     reason = (
-        "an ihrer Stelle steht ein Ordner"
-        if isinstance(exc, IsADirectoryError)
-        else (exc.strerror or str(exc))
+        "an ihrer Stelle steht ein Ordner" if isinstance(exc, IsADirectoryError) else os_reason(exc)
     )
     done = " arr hat nichts geändert." if what == "speichern" else ""
     return ApiException.of(
@@ -178,7 +180,7 @@ class ActionsArea:
         except OSError as exc:
             raise ApiException.of(
                 ErrorCode.UNAVAILABLE,
-                f"Der Ordner {ACTIONS_DIR} ist nicht lesbar ({exc.strerror or exc}).",
+                f"Der Ordner {ACTIONS_DIR} ist nicht lesbar ({os_reason(exc)}).",
             ) from None
         return [action_info(draft) for draft in drafts]
 
@@ -268,12 +270,14 @@ class ActionsArea:
     def _current(folder: int, name: str) -> tuple[bytes, int] | None:
         """Content and permission bits of `<name>.md`, None if there is none; a link or
         anything but a regular file is refused."""
+        if entry_named(folder, name) != name + SUFFIX:
+            return None  # none, or only another spelling (no case on this file system)
         try:
             info = os.stat(name + SUFFIX, dir_fd=folder, follow_symlinks=False)
         except FileNotFoundError:
             return None
         try:
-            data = read_action_bytes(folder, name)
+            data = read_action_bytes(folder, name, listed=True)
         except ActionFileError as exc:
             raise _refused(exc) from None
         return data, stat.S_IMODE(info.st_mode)
@@ -290,7 +294,8 @@ class ActionsArea:
             raise _refused(exc) from None
         assert folder is not None
         try:
-            created = create_new_file(folder, name, data)
+            existing = entry_named(folder, name)
+            created = existing is None and create_new_file(folder, name, data)
         except OSError as exc:
             if exc.errno in (errno.ELOOP, errno.EMLINK):
                 raise _refused(ActionFileError(f"{name}{SUFFIX} ist ein Link.")) from None
@@ -298,9 +303,10 @@ class ActionsArea:
         finally:
             os.close(folder)
         if not created:
+            there = f" als Datei {existing}" if existing and existing != name + SUFFIX else ""
             raise ApiException.of(
                 ErrorCode.CONFLICT,
-                f"Die Action „{name}“ gibt es schon. Wähle einen anderen Namen.",
+                f"Die Action „{name}“ gibt es schon{there}. Wähle einen anderen Namen.",
                 field="name",
             )
         return ActionChangeResult(

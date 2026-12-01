@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
-from arr.actions import ActionFileError, install_start_actions
+from arr.actions import ACTIONS_DIR, ACTIONS_LINK, ActionFileError, install_start_actions
 from arr.errors import ArrError
 from arr.models import ProjectSettings, WorkfolderSettings
 from arr.resolve import load_yaml_model
@@ -122,6 +122,9 @@ def init_workfolder(path: Path) -> Path:
     skills = root / "skills"
     if new and (skills.is_symlink() or (os.path.lexists(skills) and not skills.is_dir())):
         raise ArrError(f"Der Workfolder „{root}“ ließ sich nicht anlegen: {SKILLS_LINK}")
+    actions = root / ACTIONS_DIR
+    if new and (actions.is_symlink() or (os.path.lexists(actions) and not actions.is_dir())):
+        raise ArrError(f"Der Workfolder „{root}“ ließ sich nicht anlegen: {ACTIONS_LINK}")
     try:
         for sub in _WORKFOLDER_DIRS:
             (root / sub).mkdir(parents=True, exist_ok=True)
