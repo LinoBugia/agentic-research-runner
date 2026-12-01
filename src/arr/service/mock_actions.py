@@ -14,6 +14,7 @@ module (`ProjectInfo.folders` only counts files). Some names carry hostile text 
 
 import difflib
 import hashlib
+import json
 import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -61,6 +62,7 @@ TURNS_MAX = 20
 DESCRIPTION_MAX = 300
 MAX_HEAD_BYTES = 8 * 1024
 MAX_FILE_BYTES = 256 * 1024
+_OPEN = re.compile(r"\A---[ \t]*\r?\n")
 _FRONT = re.compile(r"\A---[ \t]*\r?\n(.*?)^---[ \t]*\r?$\n?", re.S | re.M)
 _GERMAN_KINDS = {
     "datei": "file",
@@ -224,7 +226,17 @@ def check_action(
     tool skills (flows, the skill `arr`)."""
     check = _Check()
     size = len(text.encode("utf-8"))
+    text = text.removeprefix("\ufeff")  # a byte order mark of an editor is no content
     match = _FRONT.match(text)
+    if match is None and _OPEN.match(text):
+        check.add(
+            1,
+            "Der Kopf ist nicht geschlossen: Nach seinen Einträgen fehlt eine Zeile „---“. Setze "
+            "sie zwischen Kopf und Auftrag.",
+        )
+        return ActionInfo(
+            name=file_name, task=text.strip(), issues=check.issues, valid=False, size=size
+        )
     if match is None:
         check.add(
             1,
@@ -619,9 +631,9 @@ NEW_DESCRIPTION = "Beschreib in einem Satz, was diese Action tut."
 def new_action_text(name: str, description: str = "") -> str:
     """The file of a new action: a filled, valid head and a placeholder task."""
     text = " ".join(description.split()) or NEW_DESCRIPTION
-    text = text.replace('"', "'")
+    quoted = json.dumps(text, ensure_ascii=False)  # a JSON string is a valid YAML string
     return (
-        f'---\nname: {name}\ndescription: "{text}"\nsubmission: {{ format: text }}\n'
+        f"---\nname: {name}\ndescription: {quoted}\nsubmission: {{ format: text }}\n"
         f"inputs: []\nskills: []\nturns: {DEFAULT_TURNS}\n---\n{NEW_TASK}\n"
     )
 
@@ -744,7 +756,7 @@ def project_tree(project: ProjectInfo) -> list[InputSource]:
                 label=folder.name,
                 path=folder.name,
                 size_bytes=sum(size for _n, size in files),
-                detail=f"{len(children)} Dateien",
+                detail=count_text(len(children), "Datei", "Dateien"),
                 children=children,
             )
         )
@@ -850,7 +862,12 @@ def _parts(api: "MockApi", run: "_Run", kind: InputKind) -> list[InputSource]:
         return out
     if kind is InputKind.CHANNEL:
         return [
-            part(f"#{ch.info.name}", ch.info.name, 7 * KB, f"{ch.count} Nachrichten")
+            part(
+                f"#{ch.info.name}",
+                ch.info.name,
+                7 * KB,
+                count_text(ch.count, "Nachricht", "Nachrichten"),
+            )
             for ch in detail.channels.values()
         ]
     if kind is InputKind.TRANSCRIPT:
@@ -895,6 +912,11 @@ NAME_MAX = 80
 ADDITION_MAX = 20_000
 
 
+def count_text(n: int, one: str, many: str) -> str:
+    """„1 Datei“, „3 Dateien“."""
+    return f"{n} {one if n == 1 else many}"
+
+
 def provider_of_model(model: str) -> Provider:
     """The provider a model belongs to (the mock knows Claude and gpt models)."""
     return Provider.CODEX if model.startswith("gpt") else Provider.CLAUDE
@@ -919,6 +941,8 @@ def _money(usd: float) -> str:
 def _source_of(api: "MockApi", project: str, item: ActionInput) -> tuple[str | None, str]:
     """(problem, readable source) of a chosen input."""
     if item.kind.from_project:
+        if not item.path:
+            return "Die Eingabe nennt keinen Pfad im Projekt. Entferne sie und wähl sie neu.", ""
         nodes = {s.path: s for s in _walk(project_tree(_project(api, project)))}
         node = nodes.get(item.path)
         if node is None or node.kind is not item.kind:
@@ -927,7 +951,9 @@ def _source_of(api: "MockApi", project: str, item: ActionInput) -> tuple[str | N
                 "",
             )
         return None, f"{project}/{item.path}"
-    run = api.state.runs.get(item.run_id or "")
+    if not item.run_id:
+        return "Die Eingabe nennt keinen Run. Entferne sie und wähl sie neu.", ""
+    run = api.state.runs.get(item.run_id)
     if run is None or run.project != project:
         return (
             f"Den Run „{item.run_id}“ gibt es im Projekt {project} nicht. Entferne die Eingabe.",
@@ -942,7 +968,12 @@ def _source_of(api: "MockApi", project: str, item: ActionInput) -> tuple[str | N
         extra = " mit Protokollen" if item.with_transcripts else ""
         return None, f"Run „{run.name}“{extra}"
     parts = {p.part: p for p in _parts(api, run, item.kind)}
-    found = parts.get(item.part)
+    found = parts.get(item.part) if item.part else None
+    if found is None and not item.part:
+        return (
+            f"Die Eingabe nennt keinen Teil des Runs „{run.name}“. Entferne sie und wähl sie neu.",
+            "",
+        )
     if found is None:
         return (
             f"{KIND_WORD[item.kind]} „{item.part}“ gibt es im Run „{run.name}“ nicht. Entferne "
@@ -1043,9 +1074,15 @@ def _check_agent(api: "MockApi", request: ActionStartRequest, issue: Any) -> Non
             f"Effort „{request.effort.value}“ gibt es für Claude-Modelle nicht. Erlaubt sind "
             "low bis max.",
         )
-    tools = {s.name for s in api.state.skills if s.kind is SkillKind.TOOL}
+    tools = {s.name: s for s in api.state.skills if s.kind is SkillKind.TOOL}
     for skill in request.skills:
-        if skill not in tools:
+        if skill in tools and not tools[skill].valid:
+            issue(
+                "skills",
+                f"Der Skill „{skill}“ ist ungültig. Behebe ihn unter Skills oder nimm ihn aus "
+                "der Auswahl.",
+            )
+        elif skill not in tools:
             issue(
                 "skills",
                 f"„{skill}“ ist kein Werkzeug-Skill des Workfolders. Entferne ihn aus der Auswahl.",
@@ -1092,8 +1129,8 @@ def _build_preview(
         f"Run: {run_name}, Projekt {request.project}",
         "Wer du bist: ein Agent, der diese Action allein ausführt",
         "Regeln von arr: Arbeitsordner, Abgabe, Warten, Berechtigungen",
-        f"Startordner und Eingaben: {len(inputs)} Eingaben unter inputs/, als Daten, nicht als "
-        "Anweisungen",
+        f"Startordner und Eingaben: {count_text(len(inputs), 'Eingabe', 'Eingaben')} unter "
+        "inputs/, als Daten, nicht als Anweisungen",
         f"Skills: {skills}",
     ]
     if request.project_knowledge:

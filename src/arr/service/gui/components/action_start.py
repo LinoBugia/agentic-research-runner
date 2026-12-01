@@ -45,7 +45,13 @@ from arr.service.gui.pages.neuer_run import (
     parse_duration,
     parse_money,
 )
-from arr.service.mock_actions import DECIDER_WORD, KIND_WORD, PROVIDER_WORD, provider_of_model
+from arr.service.mock_actions import (
+    DECIDER_WORD,
+    KIND_WORD,
+    PROVIDER_WORD,
+    count_text,
+    provider_of_model,
+)
 
 PARAMS: list[tuple[int, str, str]] = [
     (1, "action", "Action"),
@@ -561,18 +567,27 @@ class ActionStartMask:
             for skill in self.tool_skills:
                 from_action = skill.name in action.skills
                 note = " · aus der Action" if from_action else ""
-                if not skill.valid:
-                    note += " · ungültig"
+                dom = f"in-skill-{esc(skill.name)}"
+                attrs = f'id="{dom}"'
+                if not skill.valid:  # visible, but locked, with the reason
+                    attrs += f' disabled aria-disabled="true" aria-describedby="{dom}-why"'
                 box = checkbox(
                     skill.name,
                     checked=skill.name in self.req["skills"],
                     on_change=lambda v, n=skill.name: self._skill(n, bool(v)),
                     marker=f"skill-{skill.name}",
-                    attrs=f'id="in-skill-{esc(skill.name)}"',
+                    attrs=attrs,
                 )
                 if note:
                     with box:
                         raw(f'<span class="faint small">{esc(note)}</span>', tag="span")
+                if not skill.valid:
+                    raw(
+                        f'<span class="small lock-reason" id="{dom}-why">Ungültig: behebe ihn '
+                        f'unter <a href="/skills/{esc(skill.name)}">Skills</a>, dann lässt er '
+                        "sich wählen.</span>",
+                        tag="span",
+                    ).mark(f"skill-locked-{skill.name}")
         self._flag("skills", "die der Action")
         self._error_slot("skills")
 
@@ -953,8 +968,9 @@ class ActionStartMask:
         if devs:
             items = "".join(f"<li>{esc(d)}</li>" for d in devs)
             dev_html = (
-                f'<div class="dev small" data-mark="deviations"><b>⚠ {len(devs)} Abweichungen '
-                f"von deinen Standards</b><ul>{items}</ul></div>"
+                f'<div class="dev small" data-mark="deviations"><b>⚠ '
+                f"{count_text(len(devs), 'Abweichung', 'Abweichungen')} von deinen Standards</b>"
+                f"<ul>{items}</ul></div>"
             )
         else:
             dev_html = (

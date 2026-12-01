@@ -4,6 +4,7 @@ page, Esc, focus) was checked in the built-in browser; see the report."""
 
 import asyncio
 from collections.abc import Iterator
+from html.parser import HTMLParser
 from typing import Any
 
 import pytest
@@ -308,7 +309,8 @@ async def test_start_without_addition_shows_the_preview_and_never_starts(
             assert text in html, text
         # a deviation, an addition, then start again
         one(user, "tool-web").trigger("change", True)
-        await see(user, "1 Abweichungen von deinen Standards")
+        html = await see(user, "1 Abweichung von deinen Standards")  # Nacharbeit 6
+        assert "1 Abweichungen" not in html
         field = user.find(marker="field-addition")
         field.trigger("input", "Nur Lemma 3.")
         field.trigger("change", "Nur Lemma 3.")
@@ -393,6 +395,7 @@ async def test_the_mask_works_without_the_actions_page(api: MockApi) -> None:
         whole = (await api.list_input_sources("collatz", InputKind.RUN, ended.run_id))[0]
         channel = (await api.list_input_sources("collatz", InputKind.CHANNEL, ended.run_id))[0]
         with user.client:
+            picker._toggle(whole, True)
             picker._with_transcripts(whole, True)
             picker._toggle(channel, True)
             await picker._take()
@@ -461,3 +464,220 @@ async def test_the_real_service_shows_a_calm_hint(wf: Any) -> None:  # noqa: F81
         await user.open("/actions/pruefen?start=1")
         html = await see(user, "Actions gibt es in diesem Stand nur mit Beispieldaten")
         assert "Traceback" not in html
+
+
+# --- Nacharbeit W4c-01.1: escaping exactly once, hostile names, linked boxes, invalid skills ---
+
+
+class _Visible(HTMLParser):
+    """Visible text and start tags of HTML, as a browser reads them."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.text: list[str] = []
+        self.tags: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.append(tag)
+
+    def handle_data(self, data: str) -> None:
+        self.text.append(data)
+
+
+def visible(user: User) -> tuple[str, list[str]]:
+    """The visible text (one string) and the start tags of all HTML of the page."""
+    parser = _Visible()
+    with user.client:
+        for node in _walk(user.client.layout):
+            content = getattr(node, "content", None)
+            if isinstance(content, str) and content:
+                parser.feed(content + "\n")
+            text = getattr(node, "text", None)
+            if isinstance(text, str) and text:
+                parser.text.append(text + "\n")
+    parser.close()
+    return "".join(parser.text), parser.tags
+
+
+async def open_mask(api: MockApi, user: User, holder: dict, action: str) -> ActionStartMask:
+    mask = holder["mask"]
+    info = await api.get_action(action)
+    defaults = start_defaults(info, await api.get_workfolder_settings(), "collatz")
+    with user.client:
+        await mask.open(info, defaults)
+    return mask
+
+
+def poison(api: MockApi, run_id: str, name: str, channel: str, agent: str) -> None:
+    """Give an ended run a hostile name, one hostile channel and one hostile agent."""
+    run = api._detail(run_id)
+    run.name = name
+    old_channel = next(iter(run.channels))
+    ch = run.channels.pop(old_channel)
+    ch.info = ch.info.model_copy(update={"name": channel})
+    run.channels[channel] = ch
+    old_agent = next(iter(run.agents))
+    run.agents[agent] = run.agents.pop(old_agent)
+
+
+AMP_NAME = "Lemma 3 & 4 <b>x</b> 'q' \"d\""
+
+
+async def test_names_are_escaped_exactly_once_in_picker_and_mask(api: MockApi) -> None:
+    """Nacharbeit 2: what you see is the name itself, never `&amp;` or `&lt;`."""
+    runs = await api.list_input_sources("collatz", InputKind.RUN)
+    ended = next(r for r in runs if r.selectable)
+    poison(api, ended.run_id or "", AMP_NAME, "kanal & <i>co</i>", 'agent-"1"')
+    holder: dict[str, ActionStartMask] = {}
+    async with gui_user(api) as user:
+
+        @ui.page("/maske-amp")
+        async def amp() -> None:
+            holder["mask"] = ActionStartMask(api)
+
+        await user.open("/maske-amp")
+        mask = await open_mask(api, user, holder, "zusammenfassen")
+        picker = mask.picker
+        with user.client:
+            await picker.open(await api.get_action("zusammenfassen"), "collatz")
+        await see(user, "Lemma 3")
+        text, tags = visible(user)
+        assert AMP_NAME in text  # the run list (a button)
+        assert "&amp;" not in text and "&lt;" not in text and "&#x27;" not in text
+        assert "i" not in tags  # „<b>x</b>“ above is text, our own bold tags stay
+        with user.client:
+            await picker._open_run(ended.run_id)
+        await see(user, "Protokolle")
+        text, tags = visible(user)
+        assert AMP_NAME in text  # heading of the run
+        assert "#kanal & <i>co</i>" in text and 'Protokoll von agent-"1"' in text
+        assert "&amp;" not in text and "i" not in tags
+        channel = next(
+            c
+            for c in await api.list_input_sources("collatz", InputKind.CHANNEL, ended.run_id)
+            if c.part == "kanal & <i>co</i>"
+        )
+        with user.client:
+            picker._toggle(channel, True)
+            await picker._take()
+            preview = await mask.start()
+        assert preview is not None and preview.ok
+        await see(user, "Vorschau: das würde gestartet")
+        text, tags = visible(user)
+        assert f"#kanal & <i>co</i> · Run „{AMP_NAME}“" in text  # the line in the mask
+        assert f"#kanal & <i>co</i> aus Run „{AMP_NAME}“" in text  # the source in the preview
+        assert "&amp;" not in text and "i" not in tags
+
+
+async def test_hostile_channel_agent_and_run_names_render_as_text(api: MockApi) -> None:
+    """Nacharbeit 4: markup, control characters and line breaks in names of channels, agents
+    and runs, checked with an HTML parser."""
+    runs = await api.list_input_sources("collatz", InputKind.RUN)
+    ended = next(r for r in runs if r.selectable)
+    bad_run = "<script>alert('run')</script>\x1b[2J\nzweite Zeile"
+    bad_channel = "<img src=x onerror=alert(1)>\x07\nkanal"
+    bad_agent = "<svg onload=alert(2)>\x00agent"
+    poison(api, ended.run_id or "", bad_run, bad_channel, bad_agent)
+    holder: dict[str, ActionStartMask] = {}
+    async with gui_user(api) as user:
+
+        @ui.page("/maske-boese")
+        async def evil() -> None:
+            holder["mask"] = ActionStartMask(api)
+
+        await user.open("/maske-boese")
+        mask = await open_mask(api, user, holder, "zusammenfassen")
+        with user.client:
+            await mask.picker.open(await api.get_action("zusammenfassen"), "collatz")
+            await mask.picker._open_run(ended.run_id)
+        await see(user, "Protokolle")
+        text, tags = visible(user)
+        assert not {"script", "img", "svg"} & set(tags)
+        shown_run = "<script>alert('run')</script>�[2J ⏎ zweite Zeile"
+        assert shown_run in text
+        assert "#<img src=x onerror=alert(1)>� ⏎ kanal" in text
+        assert "Protokoll von <svg onload=alert(2)>�agent" in text
+        assert not any(ch in text for ch in "\x00\x07\x1b")
+        parts = {
+            kind: await api.list_input_sources("collatz", kind, ended.run_id)
+            for kind in (InputKind.CHANNEL, InputKind.TRANSCRIPT, InputKind.RUN)
+        }
+        with user.client:
+            mask.picker._toggle(parts[InputKind.RUN][0], True)
+            mask.picker._toggle(
+                next(c for c in parts[InputKind.CHANNEL] if c.part == bad_channel), True
+            )
+            mask.picker._toggle(
+                next(t for t in parts[InputKind.TRANSCRIPT] if t.part == bad_agent), True
+            )
+            await mask.picker._take()
+            preview = await mask.start()
+        assert preview is not None and preview.ok
+        await see(user, "Vorschau: das würde gestartet")
+        text, tags = visible(user)
+        assert not {"script", "img", "svg"} & set(tags)
+        assert shown_run in text and not any(ch in text for ch in "\x00\x07\x1b")
+
+
+async def test_with_transcripts_follows_the_whole_run(api: MockApi) -> None:
+    """Nacharbeit 5: „mit Protokollen“ only with the whole run chosen, and gone with it."""
+    holder: dict[str, ActionStartMask] = {}
+    async with gui_user(api) as user:
+
+        @ui.page("/maske-protokolle")
+        async def logs() -> None:
+            holder["mask"] = ActionStartMask(api)
+
+        await user.open("/maske-protokolle")
+        mask = await open_mask(api, user, holder, "zusammenfassen")
+        picker = mask.picker
+        runs = await api.list_input_sources("collatz", InputKind.RUN)
+        ended = next(r for r in runs if r.selectable)
+        with user.client:
+            await picker.open(await api.get_action("zusammenfassen"), "collatz")
+            await picker._open_run(ended.run_id)
+        whole = (await api.list_input_sources("collatz", InputKind.RUN, ended.run_id))[0]
+
+        def box() -> Element:
+            with user.client:
+                [element] = list(ElementFilter(marker="pick-with-transcripts"))
+            return element
+
+        await see(user, "Erst den ganzen Run wählen.")
+        assert "disabled" in box().props and "checked" not in box().props
+        with user.client:
+            picker._with_transcripts(whole, True)  # locked: nothing is chosen silently
+        assert picker.chosen == {}
+        with user.client:
+            picker._toggle(whole, True)
+        assert "disabled" not in box().props
+        UserInteraction(user, {box()}, None).trigger("change", True)  # as the browser sends it
+        assert "checked" in box().props
+        assert [i.with_transcripts for i in picker.chosen.values()] == [True]
+        with user.client:
+            picker._toggle(whole, False)
+        assert picker.chosen == {}
+        assert "disabled" in box().props and "checked" not in box().props
+        with user.client:
+            picker._toggle(whole, True)  # chosen again: transcripts start off
+        assert "checked" not in box().props
+        assert [i.with_transcripts for i in picker.chosen.values()] == [False]
+
+
+async def test_an_invalid_skill_is_visible_but_locked(api: MockApi) -> None:
+    """Nacharbeit 8: `latex-writeup` cannot be ticked; the reason stands next to it."""
+    async with gui_user(api) as user:
+        await user.open("/actions/pruefen?start=1")
+        html = await see(user, "Ungültig: behebe ihn unter")
+        with user.client:
+            [box] = [
+                n
+                for n in _walk(user.client.layout)
+                if n.props.get("id") == "in-skill-latex-writeup"
+            ]
+            [ok] = [
+                n for n in _walk(user.client.layout) if n.props.get("id") == "in-skill-sympy-check"
+            ]
+        assert "disabled" in box.props and box.props.get("aria-describedby")
+        assert "disabled" not in ok.props
+        assert 'href="/skills/latex-writeup"' in html

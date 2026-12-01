@@ -109,6 +109,16 @@ def test_each_rule_reports_its_line_and_a_german_sentence(
     assert message.endswith((".", "?")), message
 
 
+def test_an_unclosed_head_and_a_byte_order_mark() -> None:
+    """Nacharbeit 7: an own sentence for an unclosed head; a BOM does not disturb the check."""
+    line, message = one_issue(GOOD.replace("turns: 1\n---\n", "turns: 1\n"))
+    assert line == 1 and "Der Kopf ist nicht geschlossen" in message
+    assert "fehlt der Kopf" not in message
+    info = check("\ufeff" + GOOD)
+    assert info.valid and info.issues == [], info.issues
+    assert check("\ufeff" + GOOD.replace("turns: 1", "turns: 0")).issues[0].line == 7
+
+
 def test_head_limits_size_and_depth() -> None:
     big = GOOD.replace("turns: 1\n", "turns: 1\n# " + "x" * 9000 + "\n")
     assert "zu groß" in one_issue(big)[1]
@@ -212,9 +222,31 @@ async def test_a_new_action_is_valid_and_switching_the_data_set_resets_it() -> N
         CreateActionRequest(name="mit-satz", description='Ein Satz: mit "Zeichen" #1')
     )
     assert described.action.valid
-    assert described.action.description == "Ein Satz: mit 'Zeichen' #1"
+    assert described.action.description == 'Ein Satz: mit "Zeichen" #1'
     api.switch_dataset(Dataset.SCENARIO)
     assert "lemma-pruefen" not in [a.name for a in await api.list_actions()]
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        r"Zeige $a \equiv b \pmod{16}$",
+        r"Summe \sum_k k^2 über \{1, …, n\}",
+        "Mit \"doppelten\" und 'einfachen' Anführungszeichen",
+        r"Pfad C:\temp\neu und \n kein Umbruch: # kein Kommentar",
+        "Ein Satz: mit Doppelpunkt, [Klammer] und {Mengen}",
+    ],
+)
+async def test_a_new_action_keeps_its_description_character_for_character(
+    description: str,
+) -> None:
+    """Nacharbeit 1: the description reaches the YAML head safely (backslashes, quotes)."""
+    api = MockApi()
+    created = await api.create_action(CreateActionRequest(name="neu", description=description))
+    assert created.action.valid, created.action.issues
+    assert created.action.description == description
+    assert (await api.get_action("neu")).description == description
+    assert not any(ord(ch) < 32 for ch in created.action.description)
 
 
 def test_the_template_of_a_new_action_is_valid() -> None:
@@ -336,6 +368,70 @@ async def test_each_problem_of_a_request_names_its_field(change: dict, path: str
     assert not preview.ok
     assert [i.path for i in preview.issues] == [path], preview.issues
     assert preview.inputs == [] and preview.task == ""
+
+
+async def test_a_valid_source_of_a_kind_the_action_does_not_take_is_refused() -> None:
+    """Nacharbeit 3: the wall against inputs that bypass the selection through the API."""
+    api = MockApi()
+    runs = await api.list_input_sources("collatz", InputKind.RUN)
+    ended = next(r for r in runs if r.selectable)
+    channel = (await api.list_input_sources("collatz", InputKind.CHANNEL, ended.run_id))[0]
+    item = ActionInput(kind=InputKind.CHANNEL, run_id=ended.run_id, part=channel.part)
+    allowed = await api.preview_action_start(request(action="zusammenfassen", inputs=[item]))
+    assert allowed.ok, allowed.issues  # the source itself is fine
+    refused = await api.preview_action_start(request(inputs=[item]))  # pruefen: file, submission
+    assert [i.path for i in refused.issues] == ["inputs[0]"]
+    assert "nimmt keine Eingabe der Art Kanal" in refused.issues[0].message
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"kind": "file"},
+        {"kind": "submission"},
+        {"kind": "submission", "run_id": "RUN"},
+    ],
+)
+async def test_missing_parts_of_an_input_never_say_none(item: dict) -> None:
+    """Nacharbeit 7: no „None“ in a sentence of the preview."""
+    api = MockApi()
+    runs = await api.list_input_sources("collatz", InputKind.RUN)
+    ended = next(r for r in runs if r.selectable)
+    if item.get("run_id") == "RUN":
+        item = {**item, "run_id": ended.run_id}
+    preview = await api.preview_action_start(request(inputs=[ActionInput.model_validate(item)]))
+    assert len(preview.issues) == 1
+    message = preview.issues[0].message
+    assert "None" not in message and "„“" not in message
+    assert "Entferne sie und wähl sie neu." in message
+
+
+async def test_an_invalid_tool_skill_is_refused_by_the_preview() -> None:
+    """Nacharbeit 8: `latex-writeup` is a tool skill of the mock with an error."""
+    api = MockApi()
+    skill = await api.get_skill("latex-writeup")
+    assert not skill.valid
+    preview = await api.preview_action_start(request(skills=["sympy-check", "latex-writeup"]))
+    assert [i.path for i in preview.issues] == ["skills"]
+    assert "„latex-writeup“ ist ungültig" in preview.issues[0].message
+
+
+async def test_counts_use_singular_and_plural() -> None:
+    """Nacharbeit 6: „1 Datei“, „1 Eingabe“."""
+    from arr.service.api_models import ProjectFolder
+    from arr.service.mock_actions import project_tree
+
+    api = MockApi()
+    project = (await api.list_projects())[0]
+    one_file = project.model_copy(update={"folders": [ProjectFolder(name="tex", count=1)]})
+    assert project_tree(one_file)[0].detail == "2 Dateien"  # the hostile one is the second
+    two = project.model_copy(
+        update={"folders": [ProjectFolder(name="x", count=5), ProjectFolder(name="y", count=1)]}
+    )
+    assert project_tree(two)[1].detail == "1 Datei"
+    item = ActionInput(kind=InputKind.FILE, path="notes/stand.md", label="stand.md")
+    preview = await api.preview_action_start(request(inputs=[item]))
+    assert any("1 Eingabe unter inputs/" in line for line in preview.context_outline)
 
 
 async def test_a_running_run_is_no_source_in_the_preview() -> None:

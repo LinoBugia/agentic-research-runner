@@ -53,10 +53,16 @@ _ids = itertools.count(1)
 AddHandler = Callable[[list[ActionInput]], Any]
 
 
-def shown(text: str | None) -> str:
-    """Text of agents as one escaped line: line breaks as „⏎“, control characters as „�“."""
+def one_line(text: str | None) -> str:
+    """Text of agents as one line, not yet escaped: line breaks as „⏎“, control characters as
+    „�“. For building blocks that escape themselves (`button`, `checkbox`)."""
     value = (text or "").replace("\r\n", "\n").replace("\n", " ⏎ ").replace("\t", " ")
-    return esc(_CONTROL.sub("�", value))
+    return _CONTROL.sub("�", value)
+
+
+def shown(text: str | None) -> str:
+    """Text of agents as one escaped line, for HTML of our own (`raw`)."""
+    return esc(one_line(text))
 
 
 def not_taken(kind: InputKind) -> str:
@@ -87,6 +93,7 @@ class InputPicker:
         self.family = "project"
         self.run_id: str | None = None
         self.run_label = ""
+        self.sub_boxes: dict[str, ui.element] = {}
         self.chosen: dict[str, ActionInput] = {}
         self.element = (
             ui.element("dialog")
@@ -193,7 +200,7 @@ class InputPicker:
                 with ui.element("li").classes("act-run" + ("" if run.selectable else " locked")):
                     if run.selectable:
                         button(
-                            shown(run.label),
+                            one_line(run.label),  # `button` escapes it
                             lambda r=run.run_id: self._open_run(r),
                             classes="link-btn b",
                             title="Teile dieses Runs zeigen",
@@ -281,11 +288,20 @@ class InputPicker:
                 )
 
     def _transcripts_box(self, source: InputSource) -> None:
+        """„mit Protokollen“ under the whole run; usable only while the run is chosen."""
+        self.sub_boxes[source_key(source)] = ui.element("div").classes("act-sub")
+        self._draw_transcripts(source)
+
+    def _draw_transcripts(self, source: InputSource) -> None:
         key = source_key(source)
+        box = self.sub_boxes.get(key)
+        if box is None or box.is_deleted:
+            return
         chosen = self.chosen.get(key)
-        locked = not self.allowed(InputKind.RUN) or not source.selectable
-        attrs = 'disabled aria-disabled="true"' if locked else ""
-        with ui.element("div").classes("act-sub"):
+        locked = chosen is None
+        attrs = 'disabled aria-disabled="true" aria-describedby="sub-why"' if locked else ""
+        box.clear()
+        with box:
             checkbox(
                 "mit Protokollen (Standard aus)",
                 checked=bool(chosen and chosen.with_transcripts),
@@ -293,6 +309,12 @@ class InputPicker:
                 attrs=attrs,
                 marker="pick-with-transcripts",
             )
+            if locked and self.allowed(InputKind.RUN) and source.selectable:
+                raw(
+                    '<span class="small lock-reason" id="sub-why">Erst den ganzen Run wählen.'
+                    "</span>",
+                    tag="span",
+                )
 
     # -- selection ---------------------------------------------------------------------------
 
@@ -315,11 +337,16 @@ class InputPicker:
             self.chosen.setdefault(key, self._input(source))
         else:
             self.chosen.pop(key, None)
+        if source.kind is InputKind.RUN:
+            self._draw_transcripts(source)  # both boxes always agree
         self._render_take()
 
     def _with_transcripts(self, source: InputSource, on: bool) -> None:
         key = source_key(source)
-        item = self.chosen.get(key) or self._input(source)
+        item = self.chosen.get(key)
+        if item is None:  # only with the whole run chosen
+            self._draw_transcripts(source)
+            return
         self.chosen[key] = item.model_copy(update={"with_transcripts": on})
         self._render_take()
 
