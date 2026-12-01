@@ -127,6 +127,7 @@ from arr.service.api_models import (
     Message,
     MessagesPage,
     NotificationEvent,
+    OpenFolderResult,
     ParamInfo,
     PassInfo,
     PhaseActionInfo,
@@ -142,10 +143,12 @@ from arr.service.api_models import (
     ProfileUsage,
     ProfileUsageSum,
     ProjectCheck,
+    ProjectContext,
     ProjectFolder,
     ProjectInfo,
     ProjectRuns,
     ProjectSetupResult,
+    ProjectSkills,
     ProjectStorage,
     ProviderDefaultsInfo,
     ProviderShare,
@@ -176,9 +179,12 @@ from arr.service.api_models import (
     RunStartChannel,
     RunStatusEvent,
     RunSummary,
+    SaveProjectContextRequest,
     SaveSkillFileRequest,
     SaveSkillFileResult,
     SecretScanInfo,
+    SetContextBlockRequest,
+    SetProjectSkillsRequest,
     SetupState,
     Severity,
     SizeInfo,
@@ -223,6 +229,7 @@ from arr.service.api_models import (
     WorkfolderRequest,
     WorkfolderSettingsInfo,
 )
+from arr.service.mock_projects import ProjectsProto
 from arr.service.real_api.skill_files import (
     check_name,
     check_path,
@@ -464,6 +471,7 @@ class _State:
     sim_rng: random.Random = field(default_factory=lambda: random.Random(7))
     last_sim: float = 0.0
     pending_transitions: list[tuple[float, str, RunStatus]] = field(default_factory=list)
+    projects_proto: ProjectsProto = field(default_factory=ProjectsProto)  # W4c-02 prototype
 
 
 # --------------------------------------------------------------------------------------------
@@ -6970,13 +6978,21 @@ class MockApi:
                 summaries = [
                     self._summary(r) for r in self.state.runs.values() if r.project == name
                 ]
+                # W4c-02: the check `claude_md` follows the prototype's CLAUDE.md
+                proto = self.state.projects_proto
+                checks = [
+                    proto.claude_md_check(p, self.state.projects) if c.key == "claude_md" else c
+                    for c in p.checks
+                ]
                 return p.model_copy(
                     update={
                         "runs": ProjectRuns(
                             total=len(summaries),
                             active=count_active(summaries),
                             waiting=count_runs_waiting(summaries),
-                        )
+                        ),
+                        "checks": checks,
+                        "setup_ok": all(c.ok for c in checks),
                     }
                 )
         raise _not_found("Projekt", name)
@@ -7988,6 +8004,46 @@ class MockApi:
         self.state.projects = [fixed if p.name == name else p for p in self.state.projects]
         message = f"„{name}“ repariert." if missing else f"„{name}“ ist vollständig eingerichtet."
         return ProjectSetupResult(project=fixed, created=missing, message=message)
+
+    # --- project prototype (W4c-02): `mock_projects.py` holds data and logic -----------------
+
+    async def get_project_context(self, name: str) -> ProjectContext:
+        """The CLAUDE.md of a project (sample text, or what the editor saved)."""
+        project = await self.get_project(name)
+        return self.state.projects_proto.context(project, self.state.projects)
+
+    async def save_project_context(
+        self, name: str, request: SaveProjectContextRequest
+    ) -> ProjectContext:
+        """Save the CLAUDE.md in memory; a lone mark is saved too and reported."""
+        project = await self.get_project(name)
+        return self.state.projects_proto.save_context(project, self.state.projects, request)
+
+    async def set_project_block(
+        self, name: str, kind: str, request: SetContextBlockRequest
+    ) -> ProjectContext:
+        """Insert one of arr's blocks at the end or take it out (in memory)."""
+        project = await self.get_project(name)
+        return self.state.projects_proto.set_block(project, self.state.projects, kind, request)
+
+    async def get_project_skills(self, name: str) -> ProjectSkills:
+        """The skills Claude Code gets in a project (sample audiences)."""
+        project = await self.get_project(name)
+        return self.state.projects_proto.skills(project, self.state.projects, self.state.skills)
+
+    async def set_project_skills(
+        self, name: str, request: SetProjectSkillsRequest
+    ) -> ProjectSkills:
+        """Choose all skills or a list (in memory)."""
+        project = await self.get_project(name)
+        return self.state.projects_proto.set_skills(
+            project, self.state.projects, self.state.skills, request
+        )
+
+    async def open_project_in_vscode(self, name: str) -> OpenFolderResult:
+        """Opens nothing in the prototype; says what the app would do."""
+        project = await self.get_project(name)
+        return self.state.projects_proto.open_in_vscode(project)
 
     async def get_skill_file(self, name: str, path: str) -> SkillFile:
         """A file of a skill (sample content, or what the editor saved)."""

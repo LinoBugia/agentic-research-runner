@@ -1,0 +1,40 @@
+/* Project page prototype (W4c-02): tabs of the prototype, CLAUDE.md with arr's blocks,
+   skills for Claude Code. Loaded by pages/projekte.py after the screen styles. */
+
+.tabs .tab-off { padding: 8px 12px; color: var(--text-3); cursor: not-allowed; white-space: nowrap; }
+.proto-note { margin: 0 0 var(--s3); }
+
+/* CLAUDE.md */
+.ctx-panel h3 { margin: 0; }
+.ctx-panel .card-head .row { display: flex; gap: var(--s2); align-items: baseline; flex-wrap: wrap; min-width: 0; }
+.ctx-panel .card-head .mono { overflow-wrap: anywhere; }
+.ctx-sub h4 { margin: var(--s3) 0 var(--s1); font-size: 13px; }
+.ctx-row { display: flex; gap: var(--s2); align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--border); cursor: pointer; }
+.ctx-row:last-child { border-bottom: 0; }
+.ctx-row input { flex: none; }
+.ctx-row input[disabled] { cursor: not-allowed; }
+.ctx-row .txt { flex: 1; min-width: 0; }
+.ctx-row .txt small { display: block; color: var(--text-2); }
+.ctx-row .txt small.warn-text { color: var(--wait); }
+.ctx-row code { color: var(--text-3); }
+.ctx-body { margin-top: var(--s3); }
+.ctx-view { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.5; padding: var(--s2) var(--s3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); max-height: 520px; overflow: auto; }
+.ctx-block { margin: var(--s1) 0; padding: var(--s1) var(--s2); border-left: 3px solid var(--run); background: var(--run-bg); border-radius: 0 var(--radius) var(--radius) 0; }
+.ctx-tag { display: block; font-family: var(--font); font-size: 12px; font-weight: 600; color: var(--run); margin-bottom: 2px; }
+.ctx-bad { background: var(--err-bg); color: var(--err); font-weight: 600; }
+
+/* skills for Claude Code */
+.pskills h3 { margin: 0 0 var(--s1); }
+.pskills-mode { border: 0; padding: 0; margin: var(--s2) 0; display: flex; gap: var(--s4); flex-wrap: wrap; }
+.pskills-choice { display: inline-flex; gap: var(--s1); align-items: baseline; cursor: pointer; }
+.pskills-list { border-top: 1px solid var(--border); margin-bottom: var(--s2); }
+.pskill { display: flex; gap: var(--s2); align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--border); cursor: pointer; min-width: 0; }
+.pskill.locked { cursor: default; }
+.pskill input { flex: none; }
+.pskill-line { display: flex; flex-wrap: wrap; column-gap: var(--s2); align-items: baseline; min-width: 0; flex: 1; }
+.pskill-line .b { font-weight: 600; }
+.pskill-d { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pskill-why { flex-basis: 100%; }
+@media (max-width: 720px) {
+  .pskill-d { white-space: normal; }
+}
