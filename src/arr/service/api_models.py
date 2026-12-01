@@ -2672,3 +2672,212 @@ class SubmissionInfo(ApiModel):
     accepted: bool = False
     sealed: bool = False
     entry: int | None = None
+
+
+# --------------------------------------------------------------------------------------------
+# Actions: library, input sources and the start preview (prototype, research-docs/11 §3, §4)
+# --------------------------------------------------------------------------------------------
+# Endpoints the service will offer after the prototype (today only `MockApi` fills them;
+# `RealApi` answers `not_allowed`):
+#
+#     GET  /api/actions  /api/actions/{name}       list[ActionInfo] | ActionInfo
+#                                                  [list_actions, get_action]
+#     GET/PUT /api/actions/{name}/file             ActionFile, PUT with SaveActionFileRequest
+#                                                  → SaveActionFileResult
+#                                                  [get_action_file, save_action_file]
+#     POST /api/actions                            CreateActionRequest → ActionChangeResult
+#                                                  [create_action]
+#     GET  /api/projects/{name}/inputs?kind=&run=  list[InputSource]   [list_input_sources]
+#     POST /api/actions/{name}/preview             ActionStartRequest → ActionStartPreview
+#                                                  [preview_action_start]
+
+
+class InputKind(StrEnum):
+    """Kind of an input of an action (research-docs/11 §4.2): two from the project, five from
+    an ended run."""
+
+    FILE = "file"
+    FOLDER = "folder"
+    RUN = "run"
+    PHASE = "phase"
+    SUBMISSION = "submission"
+    CHANNEL = "channel"
+    TRANSCRIPT = "transcript"
+
+    @property
+    def from_project(self) -> bool:
+        """True for the kinds whose source is a project (file, folder)."""
+        return self in (InputKind.FILE, InputKind.FOLDER)
+
+
+class StartFolder(StrEnum):
+    """What the agent's start folder holds before the inputs are copied in (11 §3.2a Nr. 6)."""
+
+    EMPTY = "empty"
+    PROJECT = "project"
+
+
+class ActionSubmission(ApiModel):
+    """The expected submission of an action: built-in format, optional name (versions),
+    choices only for `decision`."""
+
+    format: str
+    name: str | None = None
+    choices: list[str] = Field(default_factory=list)
+
+
+class ActionIssue(ApiModel):
+    """A problem in an action file: line (1-based, whole file), German sentence with what to
+    do, the key it is about."""
+
+    line: int | None = None
+    message: str
+    severity: Severity = Severity.ERROR
+    field: str | None = None
+
+
+class ActionInfo(ApiModel):
+    """An action of the library: task, submission and input kinds; skills only by name
+    (research-docs/11 §3.1). `description` is for you, not for the agent. Fields that the
+    file does not give validly are empty; `issues` says why."""
+
+    name: str
+    description: str = ""
+    submission: ActionSubmission | None = None
+    inputs: list[InputKind] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    turns: int = Field(default=3, ge=1)
+    task: str = ""
+    issues: list[ActionIssue] = Field(default_factory=list)
+    valid: bool = True
+    size: int = Field(default=0, ge=0)
+
+
+class ActionFile(ApiModel):
+    """The whole file of an action (`<name>.md`): Markdown with a YAML head."""
+
+    name: str
+    content: str
+    size: int = Field(ge=0)
+    version: str | None = Field(default=None, description="Content hash when read")
+
+
+class SaveActionFileRequest(ApiModel):
+    """Save the file of an action; `version` is `ActionFile.version` of the opened file, a
+    file changed outside since is not overwritten (`conflict`)."""
+
+    content: str
+    version: str | None = None
+
+
+class SaveActionFileResult(ApiModel):
+    """The saved file and the action checked right after saving (invalid ones are saved too)."""
+
+    file: ActionFile
+    action: ActionInfo
+
+
+class CreateActionRequest(ApiModel):
+    """A new action with a filled head and a placeholder task."""
+
+    name: str
+    description: str = ""
+
+
+class ActionChangeResult(ApiModel):
+    """An action created, checked; `message`: German sentence for the toast."""
+
+    action: ActionInfo
+    message: str
+
+
+class InputSource(ApiModel):
+    """One entry of the input selection: a file or folder of a project, a run, or a part of a
+    run (run ID plus `part`: phase name, submission number, channel name, agent ID).
+    `selectable` False comes with `reason`; `has_more`: the parts of a run load with
+    `list_input_sources(project, kind, run_id)`. `label`, `detail` and the names in `part`
+    may come from agents: show them escaped only."""
+
+    kind: InputKind
+    label: str
+    path: str | None = None
+    run_id: str | None = None
+    part: str | None = None
+    size_bytes: int | None = Field(default=None, ge=0)
+    detail: str | None = None
+    selectable: bool = True
+    reason: str | None = None
+    has_more: bool = False
+    children: list["InputSource"] = Field(default_factory=list)
+
+
+class ActionInput(ApiModel):
+    """A chosen input: kind and source (project path, or run ID with part). `with_transcripts`
+    only for a whole run. `label` and `size_bytes` are for the line in the mask."""
+
+    kind: InputKind
+    path: str | None = None
+    run_id: str | None = None
+    part: str | None = None
+    with_transcripts: bool = False
+    label: str = ""
+    size_bytes: int | None = Field(default=None, ge=0)
+
+
+class ActionStartRequest(ApiModel):
+    """The 19 parameters of an action start (research-docs/11 §3.2a), as the mask sends them.
+    „Werkzeuge“ (Nr. 14) are `shell` and `web`, the decider (Nr. 19) has `approval_timeout_s`.
+    Values are not range-checked here: the preview answers with German issues instead."""
+
+    action: str
+    project: str
+    name: str = ""
+    addition: str = ""
+    inputs: list[ActionInput] = Field(default_factory=list)
+    start_folder: StartFolder = StartFolder.EMPTY
+    read_dirs: list[str] = Field(default_factory=list)
+    project_knowledge: bool = False
+    provider: Provider = Provider.CLAUDE
+    model: str | None = None
+    auth: str | None = None
+    effort: Effort | None = None
+    skills: list[str] = Field(default_factory=list)
+    shell: bool = True
+    web: bool = False
+    compact_at: int = 60
+    wall_time_s: int = 7200
+    turns_per_agent: int = 40
+    budget_usd: float = 20.0
+    decider: Decider = Decider.GATEKEEPER_THEN_USER
+    approval_timeout_s: int = 1200
+
+
+class PreviewInput(ApiModel):
+    """One input in the preview: kind, where it comes from, where it lands in the start folder
+    (`inputs/<nr>-<kind>-<name>/`)."""
+
+    kind: InputKind
+    source: str
+    target: str
+    size_bytes: int | None = Field(default=None, ge=0)
+
+
+class ActionStartPreview(ApiModel):
+    """What a start would do, without starting anything (prototype): start folder, inputs with
+    target, outline of the context file, the task with the addition, agent and limits.
+    With `issues` the rest may be empty and nothing could start."""
+
+    issues: list[FieldIssue] = Field(default_factory=list)
+    run_name: str = ""
+    start_folder: str = ""
+    inputs: list[PreviewInput] = Field(default_factory=list)
+    context_outline: list[str] = Field(default_factory=list)
+    task: str = ""
+    addition: str = ""
+    agent: list[str] = Field(default_factory=list)
+    limits: list[str] = Field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        """True when the request has no issues."""
+        return not self.issues

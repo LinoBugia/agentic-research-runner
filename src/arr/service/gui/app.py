@@ -35,6 +35,7 @@ def setup(api: ApiClient) -> None:
         shared=True,
     )
     from arr.service.gui.pages import (
+        actions,
         einrichtung,
         einstellungen,
         freigaben,
@@ -61,3 +62,4 @@ def setup(api: ApiClient) -> None:
     runs.register()
     run_detail.register()
     einrichtung.register()
+    actions.register()

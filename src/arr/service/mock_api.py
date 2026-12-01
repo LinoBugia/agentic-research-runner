@@ -454,6 +454,7 @@ class _State:
     projects: list[ProjectInfo]
     skills: list[SkillInfo]
     skill_texts: dict[tuple[str, str], str] = field(default_factory=dict)
+    action_texts: dict[str, str] = field(default_factory=lambda: mock_actions.sample_action_texts())
     user_rules: list[FixedRule] = field(default_factory=list)
     app_settings: AppSettings | None = None
     workfolder_settings: WorkfolderSettingsInfo | None = None
@@ -8195,6 +8196,40 @@ class MockApi:
             lines=update_lines(update), message="Kein Start-Skill war zu aktualisieren."
         )
 
+    # --- actions (prototype, research-docs/11 §3; logic in mock_actions.py) -------------------
+
+    async def list_actions(self) -> "list[ActionInfo]":
+        """The sample actions, checked."""
+        return mock_actions.list_actions(self)
+
+    async def get_action(self, name: str) -> "ActionInfo":
+        """One action, checked."""
+        return mock_actions.get_action(self, name)
+
+    async def get_action_file(self, name: str) -> "ActionFile":
+        """The whole file of an action (sample text or what the editor saved)."""
+        return mock_actions.get_action_file(self, name)
+
+    async def save_action_file(
+        self, name: str, request: "SaveActionFileRequest"
+    ) -> "SaveActionFileResult":
+        """Save the file in memory and check it; never writes a folder."""
+        return mock_actions.save_action_file(self, name, request)
+
+    async def create_action(self, request: "CreateActionRequest") -> "ActionChangeResult":
+        """A new action in memory with a filled head and a placeholder task."""
+        return mock_actions.create_action(self, request)
+
+    async def list_input_sources(
+        self, project: str, kind: "InputKind", run_id: str | None = None
+    ) -> "list[InputSource]":
+        """Sample file tree of a project, its runs, or the parts of one run."""
+        return mock_actions.list_input_sources(self, project, kind, run_id)
+
+    async def preview_action_start(self, request: "ActionStartRequest") -> "ActionStartPreview":
+        """What a start would do; never calls `start_run`."""
+        return mock_actions.preview_action_start(self, request)
+
 
 # --------------------------------------------------------------------------------------------
 # Forced page states for reviews and the UX acceptance test (W1-08, docs/08 §5 „Zustände“)
@@ -8491,3 +8526,32 @@ class ForcedStateApi:
         return ApiException.of(
             ErrorCode.UNAVAILABLE, message, detail=detail, action=Action(label=label, url="")
         )
+
+    # --- actions: empty and error state of the page „Actions“ (prototype) ---------------------
+
+    async def list_actions(self) -> "list[ActionInfo]":
+        if self.state is PageState.EMPTY:
+            return []
+        if self.state is PageState.ERROR:
+            raise ApiException.of(
+                ErrorCode.UNAVAILABLE,
+                "Der Ordner actions/ ist nicht lesbar.",
+                detail="Vermutlich wurde er außerhalb von arr verändert. Lade die Seite neu.",
+                action=Action(label="Neu laden", url=""),
+            )
+        return await self.__getattr__("list_actions")()
+
+
+from arr.service import mock_actions  # noqa: E402 - the actions' part stays at the file's end
+from arr.service.api_models import (  # noqa: E402
+    ActionChangeResult,
+    ActionFile,
+    ActionInfo,
+    ActionStartPreview,
+    ActionStartRequest,
+    CreateActionRequest,
+    InputKind,
+    InputSource,
+    SaveActionFileRequest,
+    SaveActionFileResult,
+)

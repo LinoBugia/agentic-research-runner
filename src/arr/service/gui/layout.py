@@ -34,6 +34,7 @@ NAV = [
     ("runs", "/runs", "view_list", "Runs"),
     ("projekte", "/projekte", "folder", "Projekte"),
     ("skills", "/skills", "auto_awesome", "Skills"),
+    ("actions", "/actions", "bolt", "Actions"),
     None,
     ("profile", "/profile", "key", "Auth-Profile"),
     ("usage", "/usage", "functions", "Usage"),
