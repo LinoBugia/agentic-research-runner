@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from arr.backends.base import CostKind, Usage
 from arr.errors import ArrError
@@ -1123,6 +1124,14 @@ def counts_as_active(record: RunRecord, now: float) -> bool:
     return True
 
 
+def _restart_url(run_id: str, action: str | None, base_url: str) -> str:
+    """„Neu starten“ like „Wiederholen“: an action run opens the mask of its action (W4c-05.1),
+    any other run „Neuer Run“ filled in with it."""
+    if action:
+        return f"{base_url}/actions/{quote(action, safe='')}?start=1"
+    return f"{base_url}/neuer-run?wie={run_id}"
+
+
 def run_error(record: RunRecord, base_url: str) -> RunError | None:
     meta = record.meta
     assert meta is not None
@@ -1140,7 +1149,7 @@ def run_error(record: RunRecord, base_url: str) -> RunError | None:
         reason = f"Run fehlgeschlagen: {reason.removeprefix('Fehler: ')}"
     return RunError(
         message=reason,
-        action=Action(label="Neu starten", url=f"{base_url}/neuer-run?wie={record.run_id}"),
+        action=Action(label="Neu starten", url=_restart_url(record.run_id, meta.action, base_url)),
     )
 
 

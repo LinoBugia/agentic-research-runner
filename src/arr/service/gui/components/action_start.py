@@ -13,12 +13,17 @@ request stand at their field, and „Start“ is locked meanwhile; a refusal of 
 problems puts them there as well, any other error stands as a sentence at the mask.
 
 Values differing from your standards are marked („● geändert (Standard …) · zurücksetzen“, K7).
-Text fields are checked 500 ms after typing stops and when you leave them, choices at once
-(docs/08 K7); only the answer of the newest check counts. Names that may come from agents
-(inputs, runs, skipped entries) are shown escaped (`input_picker.shown`).
+Text fields are checked when you leave them and by „Start“, never while you type; choices
+once they have rested 500 ms (docs/08 K7). Only the answer of the newest check counts, and any
+change makes a running check, a running „Start“ and a shown preview stale. Names that may come
+from agents (inputs, runs, skipped entries) are shown escaped (`input_picker.shown`) and reach
+attributes only as values, never through a prop text.
 """
 
 import asyncio
+import logging
+import re
+import zlib
 from collections.abc import Callable
 from typing import Any
 
@@ -103,8 +108,13 @@ START_FOLDER_WORD = {
     StartFolder.PROJECT: "Projekt: eine Kopie des Projekts, dazu die Eingaben",
 }
 TASK_SHORT = 180
+UNEXPECTED = (
+    "Beim Start ist ein unerwarteter Fehler aufgetreten; Einzelheiten stehen im Log des "
+    "Dienstes. Versuche es noch einmal."
+)
+log = logging.getLogger(__name__)
 CHECK_DELAY = 0.5
-"""Seconds after the last keystroke before a text field is checked (docs/08 K7)."""
+"""Seconds a choice must rest before it is checked (docs/08 K7)."""
 
 
 def submission_text(sub: ActionSubmission | None) -> str:
@@ -182,7 +192,8 @@ class ActionStartMask:
         self.started: str | None = None
         """The run ID once „Jetzt starten“ has started a run (the mask starts no second)."""
         self._seq = 0  # number of the newest check; an older answer is dropped
-        self._typed = 0  # number of the newest keystroke; a later one cancels the wait
+        self._pending = 0  # number of the newest choice; a later one cancels the wait
+        self._preview_seq = -1  # the check number the shown preview belongs to
         self._unchecked = False  # text typed since the last check began
         self._launching = False
         self.start_error = ""
@@ -283,7 +294,7 @@ class ActionStartMask:
     def _next_check(self) -> int:
         """A new check begins: answers of older ones no longer count."""
         self._seq += 1
-        self._typed += 1  # a pending wait after typing is covered by this check
+        self._pending += 1  # a pending wait after a choice is covered by this check
         self._unchecked = False
         return self._seq
 
@@ -332,6 +343,7 @@ class ActionStartMask:
             return result
         self.preview = result
         self.preview_request = request
+        self._preview_seq = seq
         self._render_preview(result)
         return result
 
@@ -342,6 +354,9 @@ class ActionStartMask:
         request = self.preview_request
         if self._launching or self.started is not None or request is None:
             return None
+        if self._preview_seq != self._seq or self.request() != request:
+            self._clear_preview()  # the mask changed since the preview: nothing starts
+            return None
         self._launching = True
         self._lock_launch(True)
         set_disabled(self.start_button, True)
@@ -350,6 +365,13 @@ class ActionStartMask:
         except ApiException as exc:
             self._launching = False
             self._refused(exc)
+            return None
+        except Exception:
+            log.exception("Action-Run nicht gestartet")
+            self._launching = False
+            self._clear_preview()
+            self._show_errors()
+            self._set_start_error(UNEXPECTED)
             return None
         self.started = started.run_id
         if self.toast is not None:
@@ -365,7 +387,7 @@ class ActionStartMask:
             self.issues = issues
             self._show_errors()
             self._render_summary()
-            self._focus("#act-checks")
+            self._focus_first_problem()
             return
         self._show_errors()  # „Start“ as the checks say
         self._set_start_error(exc.error.message)
@@ -382,6 +404,15 @@ class ActionStartMask:
         )
         if message:
             self._focus("#act-start-error")
+
+    def _focus_first_problem(self) -> None:
+        """After a refusal: the first field with a problem, else the list of problems."""
+        for issue in self.issues:
+            field = self.fields.get(self._issue_key(issue))
+            if field is not None:
+                self._focus(f"#{field.input_id}")
+                return
+        self._focus("#act-checks")
 
     def _lock_launch(self, locked: bool) -> None:
         button_ = getattr(self, "launch_button", None)
@@ -690,7 +721,7 @@ class ActionStartMask:
                     checked=skill.name in self.req["skills"],
                     on_change=lambda v, n=skill.name: self._skill(n, bool(v)),
                     marker=f"skill-{skill.name}",
-                    attrs=f'id="in-skill-{esc(skill.name)}"',
+                    attrs=f'id="in-skill-{dom_name(skill.name)}"',
                 )
                 if note:
                     with box:
@@ -700,7 +731,7 @@ class ActionStartMask:
 
     def _locked_skill(self, name: str, *, from_action: bool) -> None:
         """A tool skill that cannot be chosen: visible, unchecked, locked, with the way out."""
-        dom = f"in-skill-{esc(name)}"
+        dom = f"in-skill-{dom_name(name)}"
         box = checkbox(
             name,
             checked=False,
@@ -920,41 +951,49 @@ class ActionStartMask:
         self.preview_box.clear()
 
     def _changed(self) -> None:
-        """Any change makes a shown preview stale (it goes away) and ends a start error."""
+        """Any change, typed text too, makes a running check or „Start“ and a shown preview
+        stale (Review W4c-05 B1): their answers no longer count, the preview goes. It also
+        ends a start error."""
+        self._seq += 1
         if self.preview is not None or self.preview_request is not None:
             self._clear_preview()
         if self.start_error:
             self._set_start_error("")
 
     def _text(self, key: str, value: str) -> None:
+        """Typing never checks (docs/08 K7): the field is checked when you leave it, and
+        „Start“ checks it; meanwhile „Start“ stays usable."""
         self.texts[key] = value
         self._changed()
-        self._typed += 1
         self._unchecked = True
-        set_disabled(self.start_button, False)  # „Start“ checks the typed text itself
-        background_tasks.create(self._check_later(self._typed), name="arr-action-check-later")
+        set_disabled(self.start_button, False)
 
-    async def _check_later(self, typed: int) -> None:
-        """Check once typing has paused for `CHECK_DELAY` (docs/08 K7)."""
+    def _schedule(self) -> None:
+        """Check now (handlers of fields are synchronous: „zurücksetzen“ calls them so)."""
+        background_tasks.create(self.check(), name="arr-action-check")
+
+    def _commit(self) -> None:
+        """A text field was left (or reset): check it."""
+        self._schedule()
+
+    def _check_soon(self) -> None:
+        """A choice changed: check once choices have rested `CHECK_DELAY` (docs/08 K7)."""
+        self._pending += 1
+        background_tasks.create(self._check_later(self._pending), name="arr-action-check-later")
+
+    async def _check_later(self, pending: int) -> None:
         await self._pause()
-        if typed == self._typed and self.is_open:
+        if pending == self._pending and self.is_open:
             await self.check()
 
     async def _pause(self) -> None:
         await asyncio.sleep(CHECK_DELAY)
 
-    def _schedule(self) -> None:
-        """Check soon (handlers of fields are synchronous: „zurücksetzen“ calls them so)."""
-        background_tasks.create(self.check(), name="arr-action-check")
-
-    def _commit(self) -> None:
-        self._schedule()
-
     def _choose(self, key: str, value: Any) -> None:
         self.req[key] = value
         self._changed()
         self._render_flags()
-        self._schedule()
+        self._check_soon()
 
     def _skill(self, name: str, on: bool) -> None:
         skills = [s for s in self.req["skills"] if s != name]
@@ -990,7 +1029,7 @@ class ActionStartMask:
         )
         self._changed()
         self._section_who()
-        self._schedule()
+        self._check_soon()
 
     # -- errors, summary, preview ------------------------------------------------------------
 
@@ -1142,12 +1181,14 @@ class ActionStartMask:
                 for key, message in problems
             )
             checks = (
-                f'<div class="act-checks" id="act-checks" role="status"><b class="error">'
+                '<div class="act-checks" id="act-checks" role="status" tabindex="-1">'
+                f'<b class="error">'
                 f"✕ {len(problems)} Fehler: Start gesperrt</b><ul>{items}</ul></div>"
             )
         else:
             checks = (
-                '<div class="act-checks" id="act-checks" role="status"><span class="ok-text">'
+                '<div class="act-checks" id="act-checks" role="status" tabindex="-1">'
+                '<span class="ok-text">'
                 "✓ Bereit. „Start“ zeigt die Vorschau.</span></div>"
             )
         self.summary_box.set_content(
@@ -1212,6 +1253,14 @@ class ActionStartMask:
             "arr.whenEl('#act-preview-h', (h) => { h.scrollIntoView({block: 'start'}); "
             "h.focus({preventScroll: true}); })"
         )
+
+
+def dom_name(name: str) -> str:
+    """A name as part of an element ID: as it is when it is a plain slug, else its checksum
+    (an ID goes into a prop text, which must never carry text from files)."""
+    if re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name):
+        return name
+    return f"x{zlib.crc32(name.encode()):08x}"
 
 
 def files_text(files: int | None) -> str:

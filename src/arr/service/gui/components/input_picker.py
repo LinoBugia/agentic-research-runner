@@ -17,6 +17,7 @@ escaped, with control characters and line breaks made visible (`shown`).
 """
 
 import itertools
+import logging
 import re
 import zlib
 from collections.abc import Callable
@@ -59,6 +60,7 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2
 _ids = itertools.count(1)
 
 AddHandler = Callable[[list[ActionInput]], Any]
+log = logging.getLogger(__name__)
 
 
 def one_line(text: str | None) -> str:
@@ -196,14 +198,24 @@ class InputPicker:
     def _level(self, entries: list[InputSource]) -> None:
         """One level of the tree (inside its `<ul>`), with the hint at the service's limit."""
         for entry in entries:
-            with ui.element("li"):
-                if entry.kind is InputKind.FOLDER and entry.has_more and not entry.children:
-                    self._folder(entry)
-                    continue
-                self._item(entry)
-                if entry.children:  # sample data: the whole tree at once
-                    with ui.element("ul").classes("plain"):
-                        self._level(entry.children)
+            with ui.element("li") as line:
+                try:
+                    if entry.kind is InputKind.FOLDER and entry.has_more and not entry.children:
+                        self._folder(entry)
+                        continue
+                    self._item(entry)
+                    if entry.children:  # sample data: the whole tree at once
+                        with ui.element("ul").classes("plain"):
+                            self._level(entry.children)
+                except Exception:  # one entry must not end the tree
+                    log.exception("Eintrag der Auswahl nicht gezeichnet")
+                    line.clear()
+                    with line:
+                        raw(
+                            "Dieser Eintrag lässt sich nicht zeigen.",
+                            tag="span",
+                            classes="error small",
+                        )
         if len(entries) >= start_rules.MAX_LISTED:
             raw(
                 f"Gezeigt werden höchstens {start_rules.MAX_LISTED} Einträge je Ordner; hier "
@@ -217,14 +229,9 @@ class InputPicker:
         path = entry.path or ""
         dom = f"lvl-{zlib.crc32(path.encode()):08x}"
         with ui.element("div").classes("act-folder"):
-            toggle = button(
-                "▸",
-                lambda e=entry: self._toggle_level(e),
-                classes="icon-btn act-fold",
-                title=f"Ordner {one_line(entry.label)} aufklappen",
-            )
-            toggle.props(f'aria-expanded="false" aria-controls="{dom}"').mark("tree-toggle")
-            toggle.props(f'aria-label="Ordner {esc(one_line(entry.label))} aufklappen"')
+            toggle = button("▸", lambda e=entry: self._toggle_level(e), classes="icon-btn act-fold")
+            toggle.props(f'aria-controls="{dom}"').mark("tree-toggle")
+            self._set_toggle(toggle, entry, opened=False)
             self._item(entry)
         box = ui.element("ul").classes("plain").props(f'id="{dom}"')
         self.levels[path] = (toggle, box)
@@ -258,9 +265,11 @@ class InputPicker:
     @staticmethod
     def _set_toggle(toggle: ui.element, entry: InputSource, *, opened: bool) -> None:
         word = "zuklappen" if opened else "aufklappen"
-        toggle.props(f'aria-expanded="{str(opened).lower()}"')
-        toggle.props(f'title="Ordner {esc(one_line(entry.label))} {word}"')
-        toggle.props(f'aria-label="Ordner {esc(one_line(entry.label))} {word}"')
+        text = f"Ordner {one_line(entry.label)} {word}"  # values, never a prop text (B2)
+        toggle._props["aria-expanded"] = str(opened).lower()
+        toggle._props["title"] = text
+        toggle._props["aria-label"] = text
+        toggle.update()
         toggle.clear()
         with toggle:
             raw("▾" if opened else "▸", tag="span")
@@ -425,6 +434,8 @@ class InputPicker:
 
     def _toggle(self, source: InputSource, on: bool) -> None:
         key = source_key(source)
+        if on and (not source.selectable or not self.allowed(source.kind)):
+            return  # a locked entry is never taken, whatever event arrives (Review B3)
         if on:
             self.chosen.setdefault(key, self._input(source))
         else:
