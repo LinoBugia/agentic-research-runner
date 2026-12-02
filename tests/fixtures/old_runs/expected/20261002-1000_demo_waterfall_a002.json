@@ -279,6 +279,7 @@
   "phase_plan": null,
   "questions_to_user": 0,
   "run": {
+   "action": null,
    "active": false,
    "adjusted_by_user": false,
    "agents_by_state": {
