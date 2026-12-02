@@ -6,11 +6,11 @@ Left the list (name, description, format of the submission and the input kinds a
 (description, submission, input kinds, skills, turns, the task set as Markdown) and „Datei“
 (the whole file in one text field, `ActionEditor`). „Action starten“ opens the start mask over
 the page (`ActionStartMask`); it is locked for an invalid action, with the reason. The empty
-state offers „Start-Actions anlegen“. On a service that cannot start actions yet (it locks
-`preview_action_start`, one probe while the page builds) the button is locked with that
-reason; with sample data the mask opens.
+state offers „Start-Actions anlegen“.
 
-Deep links: `/actions/<name>`, `?tab=datei` (with `&zeile=n`), `?start=1`.
+Deep links: `/actions/<name>`, `?tab=datei` (with `&zeile=n`), `?start=1`. `?start=1` only
+opens the mask with your standards: no parameter of the address fills a field of the mask,
+and opening a page never starts a run (only „Jetzt starten“ does, research-docs/11 §3.2).
 """
 
 from nicegui import ui
@@ -18,10 +18,8 @@ from nicegui import ui
 from arr.service.api_client import ApiClient
 from arr.service.api_models import (
     ActionInfo,
-    ActionStartRequest,
     ApiException,
     CreateActionRequest,
-    ErrorCode,
     Severity,
 )
 from arr.service.gui.app import STATIC_DIR, STATIC_URL, get_api
@@ -52,7 +50,6 @@ from arr.service.gui.texts import Status
 
 TABS = [("uebersicht", "Übersicht"), ("datei", "Datei")]
 CHECKED = Status("st-ok", "check", "geprüft")
-START_LATER = "Der Start folgt im nächsten Schritt."
 MAX_SHOWN = 500
 
 
@@ -111,8 +108,6 @@ class ActionsPage:
         self.zeile = zeile
         self.editor: ActionEditor | None = None
         self.action: ActionInfo | None = None
-        self.start_locked: str | None = None
-        """Why „Action starten“ is locked on this service (None: the mask opens)."""
 
     async def build(self) -> None:
         with self.frame.content:
@@ -135,23 +130,7 @@ class ActionsPage:
         )
 
     async def _actions(self) -> list[ActionInfo]:
-        actions = await self.api.list_actions()
-        self.start_locked = await self._probe_start(actions)
-        return actions
-
-    async def _probe_start(self, actions: list[ActionInfo]) -> str | None:
-        """One probe while the page builds: a service that locks `preview_action_start` cannot
-        start actions yet (W4c-05 lifts it). The mock answers with a preview."""
-        if not actions:
-            return None
-        try:
-            await self.api.preview_action_start(
-                ActionStartRequest(action=actions[0].name, project="")
-            )
-        except ApiException as exc:
-            if exc.error.code is ErrorCode.NOT_ALLOWED:
-                return START_LATER
-        return None
+        return await self.api.list_actions()
 
     def _href(self) -> str:
         return f"/actions/{self.name}" if self.name else "/actions"
@@ -266,30 +245,18 @@ class ActionsPage:
                     classes="row",
                 )
                 with ui.element("div").classes("actions"):
-                    if action.valid and self.start_locked is None:
+                    if action.valid:
                         button("Action starten", self._open_start, classes="btn primary").mark(
                             "start-action"
                         ).props('id="start-action"')
                     else:
-                        why = "action-blocked" if not action.valid else "start-later"
-                        title = (
-                            "Behebe zuerst die Fehler in der Datei."
-                            if not action.valid
-                            else self.start_locked or ""
-                        )
                         button(
                             "Action starten",
                             classes="btn primary",
                             disabled=True,
-                            title=title,
-                        ).mark("start-action").props(f'aria-describedby="{why}"')
+                            title="Behebe zuerst die Fehler in der Datei.",
+                        ).mark("start-action").props('aria-describedby="action-blocked"')
             raw(f'<p class="muted">{esc(action.description)}</p>')
-            if action.valid and self.start_locked is not None:
-                raw(
-                    f'<p class="small muted" id="start-later" data-mark="start-later">'
-                    f"{icon('lock', small=True)} {esc(self.start_locked)} Bis dahin kannst du "
-                    "die Action hier ansehen, bearbeiten und neu anlegen.</p>"
-                )
             if not action.valid:
                 first = errors[0] if errors else action.issues[0]
                 where = f"Zeile {first.line}: " if first.line else ""

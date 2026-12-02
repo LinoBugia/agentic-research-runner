@@ -69,8 +69,8 @@ def button(
         element.props("data-primary")
     if grant:
         element.props("data-grant")
-    if title:
-        element.props(f'title="{esc(title)}"')
+    if title:  # as a value, never through a prop text (it may carry names from files)
+        element._props["title"] = title
     with element:
         markup = esc(label)
         if key_hint:

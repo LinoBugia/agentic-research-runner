@@ -267,11 +267,11 @@ def build_preview(
     from arr.service.gui.components.action_words import DECIDER_WORD, PROVIDER_WORD, count_text
 
     run_name = request.name.strip() or f"{action.name} · {request.project}"
-    folder = (
-        "leer: nur die Eingaben unter inputs/"
-        if request.start_folder is StartFolder.EMPTY
-        else f"Kopie des Projekts {request.project} (ohne copy_exclude), dazu inputs/"
-    )
+    if request.start_folder is StartFolder.EMPTY:
+        folder = "leer: nur die Eingaben unter inputs/" if inputs else "leer: ohne Dateien"
+    else:
+        folder = f"Kopie des Projekts {request.project} (ohne copy_exclude)"
+        folder += ", dazu inputs/" if inputs else ""
     skills = ", ".join(request.skills) or "keine"
     outline = [
         f"Run: {run_name}, Projekt {request.project}",

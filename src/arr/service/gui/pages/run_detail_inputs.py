@@ -11,6 +11,7 @@ it filled in (V8).
 
 import re
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from arr.models import ChannelMode, WorkspaceMode
 from arr.service.api_models import (
@@ -43,9 +44,19 @@ ORDER = {"parallel": "alle zugleich", "sequential": "nacheinander"}
 WAKE = {"mention": "@name", "question": "Frage", "any": "jeder Nachricht"}
 
 
-def repeat_href(run_id: str) -> str:
-    """„Neuer Run“ filled in with this run (V8, also „Neu starten“ of docs/08 §8.4)."""
+def repeat_href(run_id: str, action: str | None = None) -> str:
+    """„Neuer Run“ filled in with this run (V8, also „Neu starten“ of docs/08 §8.4); for an
+    action run the mask of its action, with your standards and nothing filled in (W4c-05)."""
+    if action:
+        return f"/actions/{quote(action, safe='')}?start=1"
     return f"/neuer-run?wie={run_id}"
+
+
+def repeat_title(action: str | None) -> str:
+    """What „Wiederholen“ opens."""
+    if action:
+        return f"Die Maske der Action „{action}“ öffnen; gestartet wird erst dort"
+    return "„Neuer Run“ mit den Eingaben dieses Runs"
 
 
 def value_text(value: Any) -> str:
@@ -205,10 +216,12 @@ def _limits_html(inputs: RunInputs) -> str:
     )
 
 
-def inputs_html(inputs: RunInputs) -> str:
-    """The whole view; without `run.yaml` an empty state („wird vorbereitet“)."""
+def inputs_html(inputs: RunInputs, action: str | None = None) -> str:
+    """The whole view; without `run.yaml` an empty state („wird vorbereitet“). `action`: the
+    action of an action run (its „Wiederholen“ opens that action's mask)."""
     repeat = (
-        f'<a class="btn btn-sm" href="{esc(repeat_href(inputs.run_id))}" data-mark="repeat-inputs">'
+        f'<a class="btn btn-sm" href="{esc(repeat_href(inputs.run_id, action))}" '
+        f'title="{esc(repeat_title(action))}" data-mark="repeat-inputs">'
         f"{icon('replay', small=True)}{REPEAT_LABEL} …</a>"
     )
     task = inputs.task_md or ""
@@ -225,7 +238,12 @@ def inputs_html(inputs: RunInputs) -> str:
     )
     head = (
         '<div class="in-top"><p class="small muted">So wurde dieser Run gestartet. '
-        "„Wiederholen“ öffnet „Neuer Run“ mit allem vorbelegt; gestartet wird erst dort.</p>"
+        + (
+            f"„Wiederholen“ öffnet die Maske der Action „{esc(action)}“; gestartet wird erst dort."
+            if action
+            else "„Wiederholen“ öffnet „Neuer Run“ mit allem vorbelegt; gestartet wird erst dort."
+        )
+        + "</p>"
         f"{repeat}</div>"
     )
     if not inputs.available:
@@ -277,7 +295,7 @@ class InputsView:
 
     async def build(self) -> None:
         page = self.page
-        self.html = inputs_html(await page.api.get_run_inputs(page.run_id))
+        self.html = inputs_html(await page.api.get_run_inputs(page.run_id), page.detail.run.action)
         self.body = raw(self.html, classes="rd-scroll pad in-view").props(
             'data-follow="0" aria-label="Eingaben" tabindex="0"'
         )
@@ -285,7 +303,9 @@ class InputsView:
     async def refresh(self) -> None:
         if self.body is None:
             return
-        html = inputs_html(await self.page.api.get_run_inputs(self.page.run_id))
+        html = inputs_html(
+            await self.page.api.get_run_inputs(self.page.run_id), self.page.detail.run.action
+        )
         if html != self.html:
             self.html = html
             self.body.set_content(html)

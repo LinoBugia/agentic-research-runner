@@ -512,3 +512,28 @@ def test_w3_09_nb5_the_linear_url_rule_finds_the_same() -> None:
     long_scheme = "abcdefghijklmnopqA1b2C3d4E5f6G7h8I9://bot:fake-pass@host"
     assert _URL_CREDS_RE.search(long_scheme) is not None
     assert redact(long_scheme) == "abcdefghijklmnopqA1b2C3d4E5f6G7h8I9://«entfernt»@host"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+def test_w4c_05_an_unreadable_folder_is_named_in_skipped(tmp_path: Path) -> None:
+    """`os.walk` used to swallow a folder it cannot list; now it stands in `skipped`, and a
+    tree that cannot be listed at all is `"."`. Nothing else of the report changes."""
+    run = _run_dir(tmp_path)
+    _write(run / "agents" / "a" / "work" / "x.md", "text\n")
+    _write(run / "agents" / "b" / "y.md", "text\n")
+    closed = run / "agents" / "a"
+    closed.chmod(0)
+    try:
+        report = scan_run_dir(run)
+    finally:
+        closed.chmod(0o755)
+    assert report.skipped == ["agents/a"]
+    assert report.findings == [] and report.files == 2  # meta.json, agents/b/y.md
+    assert sorted(report.to_data()) == ["clean", "files", "findings", "secrets", "skipped"]
+    whole = ScanReport()
+    closed.chmod(0)
+    try:
+        scan_module._scan_tree(whole, closed, "", [], [])
+    finally:
+        closed.chmod(0o755)
+    assert whole.skipped == ["."] and whole.files == 0

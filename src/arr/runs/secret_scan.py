@@ -382,8 +382,18 @@ def _scan_tree(
     needles: Sequence[tuple[str, bytes]],
     pattern_skip: Sequence[str],
 ) -> None:
-    """Scan every regular file below `root`; files are reported as `<shown_as>/<path>`."""
-    for folder, dirs, files in os.walk(root):
+    """Scan every regular file below `root`; files are reported as `<shown_as>/<path>`. A file
+    or folder the scan cannot read goes to `skipped` (`"."` for an unreadable `root` itself)."""
+
+    def unreadable(error: OSError) -> None:
+        try:
+            rel = Path(error.filename).relative_to(root).as_posix()
+        except (TypeError, ValueError):
+            rel = "."
+        parts = [p for p in (shown_as, "" if rel == "." else rel) if p]
+        report.skipped.append("/".join(parts) or ".")
+
+    for folder, dirs, files in os.walk(root, onerror=unreadable):
         rel_folder = Path(folder).relative_to(root).as_posix()
         prefix = shown_as + "/" if shown_as else ""
         prefix += "" if rel_folder == "." else rel_folder + "/"

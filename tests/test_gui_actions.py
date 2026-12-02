@@ -207,7 +207,7 @@ async def test_an_invalid_action_cannot_be_started(api: MockApi) -> None:
         await user.open("/actions/gegenlesen?start=1")
         html = await see(user, "Unbekannter Schlüssel „inptus“. Meintest du „inputs“?")
         assert 'aria-describedby="action-blocked"' in html
-        assert "Vorschau: das würde gestartet" not in html
+        assert "Das wird gestartet" not in html
         assert 'data-param="action"' not in html  # the mask did not open
 
 
@@ -292,11 +292,11 @@ async def test_start_without_addition_shows_the_preview_and_never_starts(
         await user.open("/actions/pruefen?start=1")
         await see(user, "✓ Bereit.")
         user.find(marker="action-start-go").click()
-        html = await see(user, "Vorschau: das würde gestartet")
+        html = await see(user, "Das wird gestartet")
         for text in [
-            "Prototyp: Es wird nichts gestartet.",
+            "Erst „Jetzt starten“ legt den Run „pruefen · collatz“ an",
             "Startordner",
-            "leer: nur die Eingaben unter inputs/",
+            "leer: ohne Dateien",
             "Kontextdatei (Gliederung)",
             "Wer du bist",
             "Kein Zusatz: die Action läuft nur mit ihrem Auftrag.",
@@ -409,7 +409,7 @@ async def test_the_mask_works_without_the_actions_page(api: MockApi) -> None:
         assert preview is not None and preview.ok
         assert [p.target.split("-")[1] for p in preview.inputs] == ["run", "channel"]
         assert "mit Protokollen" in preview.inputs[0].source
-        html = await see(user, "Vorschau: das würde gestartet")
+        html = await see(user, "Das wird gestartet")
         assert "inputs/01-run-ganzer-run" in html
 
 
@@ -441,7 +441,7 @@ async def test_hostile_names_reach_the_mask_and_the_preview_only_escaped(api: Mo
             await mask.picker._take()
             preview = await mask.start()
         assert preview is not None and preview.ok
-        html = await see(user, "Vorschau: das würde gestartet")
+        html = await see(user, "Das wird gestartet")
         assert_escaped(html)
         assert "<b>Run</b>" not in html
         assert "&lt;b&gt;Run&lt;/b&gt; ⏎ mit�Zeichen" in html
@@ -544,7 +544,7 @@ async def test_names_are_escaped_exactly_once_in_picker_and_mask(api: MockApi) -
             await picker._take()
             preview = await mask.start()
         assert preview is not None and preview.ok
-        await see(user, "Vorschau: das würde gestartet")
+        await see(user, "Das wird gestartet")
         text, tags = visible(user)
         assert f"#kanal & <i>co</i> · Run „{AMP_NAME}“" in text  # the line in the mask
         assert f"#kanal & <i>co</i> aus Run „{AMP_NAME}“" in text  # the source in the preview
@@ -595,7 +595,7 @@ async def test_hostile_channel_agent_and_run_names_render_as_text(api: MockApi) 
             await mask.picker._take()
             preview = await mask.start()
         assert preview is not None and preview.ok
-        await see(user, "Vorschau: das würde gestartet")
+        await see(user, "Das wird gestartet")
         text, tags = visible(user)
         assert not {"script", "img", "svg"} & set(tags)
         assert shown_run in text and not any(ch in text for ch in "\x00\x07\x1b")
@@ -690,9 +690,9 @@ async def test_a_broken_skill_of_the_action_does_not_block_the_start(api: MockAp
         assert "disabled" in box.props and "checked" not in box.props
         await see(user, "✓ Bereit.")
         user.find(marker="action-start-go").click()
-        html = await see(user, "Vorschau: das würde gestartet")
+        html = await see(user, "Das wird gestartet")
         start = html.index('data-mark="preview"')
-        preview = html[start : html.index("</section>", start)]
+        preview = html[start : html.index("<h4>Grenzen</h4>", start)]
         assert "Skills: sympy-check" in preview and "latex-writeup" not in preview
 
 

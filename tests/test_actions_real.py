@@ -17,6 +17,7 @@ from arr.service.api_models import (
     ActionStartRequest,
     ApiException,
     CreateActionRequest,
+    CreateProjectRequest,
     ErrorCode,
     SaveActionFileRequest,
     Severity,
@@ -260,18 +261,28 @@ async def test_the_page_shows_a_broken_skill_unchecked_and_locked(
 # --- A9: the page at the real service ---------------------------------------------------------
 
 
-async def test_the_page_lists_the_workfolder_without_the_old_lock(wf: Path) -> None:
-    """Since W4c-04 the real service previews a start: the lock of W4c-03 („Der Start folgt im
-    nächsten Schritt.“) is gone (the mask itself is W4c-05's)."""
-    async with real_user(wf) as (user, _api):
+async def test_the_mask_previews_at_the_real_service(wf: Path) -> None:
+    """The page lists the workfolder's actions; „Action starten“ opens the mask at the real
+    service and „Start“ shows the preview of the real plan („Das wird gestartet“), with
+    „Jetzt starten“ under it; nothing is started (that needs a click on „Jetzt starten“:
+    tests/test_gui_action_start.py)."""
+    async with real_user(wf) as (user, api):
+        await api.create_project(CreateProjectRequest(name="demo"))
         await user.open("/actions")
         html = await see(user, "weiter-oder-stopp")
         for name in START_ACTIONS:
             assert f'href="/actions/{name}"' in html
-        assert "nur mit Beispieldaten" not in html
-        await user.open("/actions/pruefen?start=1")
-        html = await see(user, "pruefen")
-        assert "Der Start folgt im nächsten Schritt." not in html and "Traceback" not in html
+        assert "nur mit Beispieldaten" not in html and "Der Start folgt" not in html
+        await user.open("/actions/pruefen")
+        await see(user, "Action starten")
+        user.find(marker="start-action").click()
+        html = await see(user, 'data-mark="deviations"')
+        assert "Prototyp" not in html and "Traceback" not in html
+        html = await see(user, "✓ Bereit.")
+        user.find(marker="action-start-go").click()
+        html = await see(user, "Das wird gestartet")
+        assert "Jetzt starten" in html and "Projekt demo" in html
+        assert not (wf / "runs").exists() or not list((wf / "runs").iterdir())
         await user.open("/actions/pruefen?tab=datei")
         html = await see(user, "actions/pruefen.md")
         assert "name: pruefen" in html
