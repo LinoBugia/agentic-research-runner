@@ -193,7 +193,8 @@ class ActionStartMask:
         """The run ID once „Jetzt starten“ has started a run (the mask starts no second)."""
         self._seq = 0  # number of the newest check; an older answer is dropped
         self._pending = 0  # number of the newest choice; a later one cancels the wait
-        self._preview_seq = -1  # the check number the shown preview belongs to
+        self._version = 0  # number of the newest change of the mask (checks don't count)
+        self._preview_version = -1  # the version of the mask the shown preview belongs to
         self._unchecked = False  # text typed since the last check began
         self._launching = False
         self.start_error = ""
@@ -321,8 +322,10 @@ class ActionStartMask:
 
     async def start(self) -> ActionStartPreview | None:
         """„Start“: check the request now (never with an older answer) and show the preview
-        of exactly this request; nothing starts yet."""
-        seq = self._next_check()
+        of exactly this request; nothing starts yet. Its answer counts unless the mask
+        changed meanwhile (a check alone does not make it stale)."""
+        self._next_check()
+        version = self._version
         request = self.request()
         if request is None:
             self._show_errors()
@@ -331,10 +334,10 @@ class ActionStartMask:
         try:
             result = await self.api.preview_action_start(request)
         except ApiException as exc:
-            if seq == self._seq:
+            if version == self._version:
                 self._set_start_error(exc.error.message)
             return None
-        if seq != self._seq:
+        if version != self._version:
             return None  # the mask changed while the preview was planned
         self.issues = result.issues
         self._show_errors()
@@ -343,7 +346,7 @@ class ActionStartMask:
             return result
         self.preview = result
         self.preview_request = request
-        self._preview_seq = seq
+        self._preview_version = version
         self._render_preview(result)
         return result
 
@@ -354,7 +357,7 @@ class ActionStartMask:
         request = self.preview_request
         if self._launching or self.started is not None or request is None:
             return None
-        if self._preview_seq != self._seq or self.request() != request:
+        if self._preview_version != self._version or self.request() != request:
             self._clear_preview()  # the mask changed since the preview: nothing starts
             return None
         self._launching = True
@@ -953,8 +956,9 @@ class ActionStartMask:
     def _changed(self) -> None:
         """Any change, typed text too, makes a running check or „Start“ and a shown preview
         stale (Review W4c-05 B1): their answers no longer count, the preview goes. It also
-        ends a start error."""
+        ends a start error. Only a change counts here, never a check (Review W4c-05 B10)."""
         self._seq += 1
+        self._version += 1
         if self.preview is not None or self.preview_request is not None:
             self._clear_preview()
         if self.start_error:
@@ -962,7 +966,10 @@ class ActionStartMask:
 
     def _text(self, key: str, value: str) -> None:
         """Typing never checks (docs/08 K7): the field is checked when you leave it, and
-        „Start“ checks it; meanwhile „Start“ stays usable."""
+        „Start“ checks it; meanwhile „Start“ stays usable. An event with the same value
+        (a field reports `change` when it loses the focus) is no change (Review W4c-05 B10)."""
+        if self.texts.get(key) == value:
+            return
         self.texts[key] = value
         self._changed()
         self._unchecked = True

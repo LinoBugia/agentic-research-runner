@@ -157,6 +157,12 @@ async def source_run(api: Any, wf: Path) -> Path:
     return wf / "runs" / started.run_id
 
 
+def settled(skipped: list[str]) -> list[str]:
+    """`skipped` of a second scan without what the run's own clean-up may remove meanwhile
+    (`retired/`, emptied after the first scan by `clean_up_after_scan`)."""
+    return [s for s in skipped if s != "retired" and not s.startswith("retired/")]
+
+
 def add_scan(run_dir: Path, *findings: dict[str, Any]) -> None:
     """A scan entry as arr writes it (`record_scan`), never by hand."""
     from arr.runs.secret_scan import Finding, ScanReport, record_scan
@@ -650,7 +656,7 @@ async def test_what_the_scan_could_not_read_locks_the_parts_that_would_copy_it(
     finally:
         target.chmod(mode)
     named = "agents/solver/transcript.md" if closed == "file" else "agents/solver"
-    assert report.skipped == [named]
+    assert settled(report.skipped) == [named]
     record_scan(source, report)
     assert transcript.read_text("utf-8")  # readable now, still no source
     [part] = await api.list_input_sources("demo", InputKind.TRANSCRIPT, run_id)
@@ -738,7 +744,7 @@ async def test_an_unreadable_folder_inside_a_submission_locks_it(wf: Path) -> No
     finally:
         inner.chmod(0o755)
     record_scan(source, report)
-    assert report.skipped == [f"output/submissions/{sub_dir.name}/anhang"]
+    assert settled(report.skipped) == [f"output/submissions/{sub_dir.name}/anhang"]
     for kind in (InputKind.SUBMISSION, InputKind.PHASE, InputKind.RUN):
         parts = await api.list_input_sources("demo", kind, run_id)
         assert parts and not any(p.selectable for p in parts), kind

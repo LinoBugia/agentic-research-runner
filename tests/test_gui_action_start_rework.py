@@ -326,3 +326,43 @@ async def test_restart_and_repeat_of_an_action_run_escape_its_name(wf: Path) -> 
             html = await see(user, f'href="{href}"')
             assert "„a?b#c/d&quot;e“" in html, page  # title / sentence: escaped
             assert f"/neuer-run?wie={run.id}" not in html, page
+
+
+# --- W4c-05.2 point 1: an event without a change is no change; checks never stale a preview ---
+
+
+async def test_change_with_the_same_value_keeps_the_preview_and_starts_once(
+    api: MockApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Type, ⌘↩ (`start()` without leaving the field), then the field reports `change` with
+    the same value as it loses the focus: the preview stays, „Jetzt starten“ starts once."""
+    before = set(api.state.runs)
+    async with gui_user(api) as user:
+        mask = await mask_page(api, user, "/maske-b10a")
+        field = user.find(marker="field-addition")
+        field.trigger("input", "Nur Lemma 3.")
+        with user.client:
+            await mask.start()
+        field.trigger("change", "Nur Lemma 3.")  # the focus moved to the preview
+        await see(user, "Das wird gestartet")
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert "Das wird gestartet" in page_html(user) and mask.preview_request is not None
+        with user.client:
+            run_id = await mask.launch()
+            assert await mask.launch() is None
+        assert run_id is not None and set(api.state.runs) - before == {run_id}
+        assert mask.preview_request is not None and mask.preview_request.addition == "Nur Lemma 3."
+
+
+async def test_a_check_without_a_change_after_the_preview_keeps_it_valid(
+    api: MockApi,
+) -> None:
+    before = set(api.state.runs)
+    async with gui_user(api) as user:
+        mask = await mask_page(api, user, "/maske-b10b")
+        with user.client:
+            await mask.start()
+            await mask.check()  # e.g. a field was left without a change
+            run_id = await mask.launch()
+        assert run_id is not None and set(api.state.runs) - before == {run_id}
