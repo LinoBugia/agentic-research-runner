@@ -1,17 +1,24 @@
-"""Mask „Action starten“ (research-docs/11 §3.2a, §3.5; Auftrag W4c-01 §6.5): an overlay with
-the 19 parameters of an action start, the input selection, a fixed summary and „Start“.
+"""Mask „Action starten“ (research-docs/11 §3.2a, §3.5; Auftrag W4c-01 §6.5, W4c-05): an
+overlay with the 19 parameters of an action start, the input selection, a fixed summary and
+„Start“.
 
 A building block of its own: it gets one action and the standard values (`start_defaults`) and
 gives a start request (`request()`); it does not know the page „Actions“, so a flow can use it
-per action later. **„Start“ starts nothing** in this prototype: it asks the API for the preview
-(`preview_action_start`) and shows what would start, with the line „Prototyp: Es wird nichts
-gestartet.“ Problems of the request stand at their field, and „Start“ is locked meanwhile.
+per action later. Starting has two steps: „Start“ checks the request and shows the preview of
+the real plan (`preview_action_start`, „Das wird gestartet“); only „Jetzt starten“ under it
+starts a run (`start_action_run`) with exactly the request of that preview and leads to the
+run view. Any change to the mask takes the preview away. One click, one run: while the start
+is under way the button is locked. Opening a page never starts anything. Problems of the
+request stand at their field, and „Start“ is locked meanwhile; a refusal of the start with
+problems puts them there as well, any other error stands as a sentence at the mask.
 
 Values differing from your standards are marked („● geändert (Standard …) · zurücksetzen“, K7).
-Text fields are checked when you leave them, choices at once (docs/08 K7). Names that may come
-from agents (inputs, runs) are shown escaped (`input_picker.shown`).
+Text fields are checked 500 ms after typing stops and when you leave them, choices at once
+(docs/08 K7); only the answer of the newest check counts. Names that may come from agents
+(inputs, runs, skipped entries) are shown escaped (`input_picker.shown`).
 """
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -26,6 +33,7 @@ from arr.service.api_models import (
     ActionStartRequest,
     ActionSubmission,
     ApiException,
+    ErrorCode,
     FieldIssue,
     ProfileInfo,
     ProjectInfo,
@@ -94,8 +102,9 @@ START_FOLDER_WORD = {
     StartFolder.EMPTY: "leer: nur die Eingaben",
     StartFolder.PROJECT: "Projekt: eine Kopie des Projekts, dazu die Eingaben",
 }
-PROTOTYPE_LINE = "Prototyp: Es wird nichts gestartet."
 TASK_SHORT = 180
+CHECK_DELAY = 0.5
+"""Seconds after the last keystroke before a text field is checked (docs/08 K7)."""
 
 
 def submission_text(sub: ActionSubmission | None) -> str:
@@ -168,12 +177,21 @@ class ActionStartMask:
         self.profiles: list[ProfileInfo] = []
         self.tool_skills: list[SkillInfo] = []
         self.is_open = False
+        self.preview_request: ActionStartRequest | None = None
+        """The request whose preview is shown; „Jetzt starten“ starts exactly this one."""
+        self.started: str | None = None
+        """The run ID once „Jetzt starten“ has started a run (the mask starts no second)."""
+        self._seq = 0  # number of the newest check; an older answer is dropped
+        self._typed = 0  # number of the newest keystroke; a later one cancels the wait
+        self._unchecked = False  # text typed since the last check began
+        self._launching = False
+        self.start_error = ""
         with self.overlay.footer:
             self.overlay.cancel_button().mark("action-start-cancel")
             self.start_button = button(
                 "Start", self.start, classes="btn primary", primary=True, key_hint="⌘↩"
             )
-            self.start_button.mark("action-start-go")
+            self.start_button.mark("action-start-go").props('id="action-start-go"')
 
     # -- opening and closing -----------------------------------------------------------------
 
@@ -200,6 +218,11 @@ class ActionStartMask:
             "approval_timeout_s": duration_text(defaults.approval_timeout_s),
         }
         self.preview = None
+        self.preview_request = None
+        self.started = None
+        self._launching = False
+        self._unchecked = False
+        self.start_error = ""
         self.issues = []
         self.local = {}
         self.overlay.set_title(f"Action starten · {action.name}", action.description)
@@ -257,11 +280,20 @@ class ActionStartMask:
             return None
         return ActionStartRequest.model_validate(values)
 
+    def _next_check(self) -> int:
+        """A new check begins: answers of older ones no longer count."""
+        self._seq += 1
+        self._typed += 1  # a pending wait after typing is covered by this check
+        self._unchecked = False
+        return self._seq
+
     async def check(self) -> None:
-        """Check the request like the start would; errors to their fields, „Start“ locked."""
+        """Check the request like the start would; errors to their fields, „Start“ locked.
+        Only the newest check shows its answer (Review W4c-01 B11)."""
+        seq = self._next_check()
         request = self.request()
         if request is None:
-            self.issues = []
+            issues: list[FieldIssue] = []
         else:
             try:
                 result = await self.api.preview_action_start(request)
@@ -269,12 +301,17 @@ class ActionStartMask:
                 result = ActionStartPreview(
                     issues=[FieldIssue(path="action", message=exc.error.message)]
                 )
-            self.issues = result.issues
+            issues = result.issues
+        if seq != self._seq:
+            return  # a newer check or „Start“ began meanwhile
+        self.issues = issues
         self._show_errors()
         self._render_summary()
 
     async def start(self) -> ActionStartPreview | None:
-        """„Start“: never starts a run, shows what would start (prototype)."""
+        """„Start“: check the request now (never with an older answer) and show the preview
+        of exactly this request; nothing starts yet."""
+        seq = self._next_check()
         request = self.request()
         if request is None:
             self._show_errors()
@@ -283,17 +320,84 @@ class ActionStartMask:
         try:
             result = await self.api.preview_action_start(request)
         except ApiException as exc:
-            if self.toast is not None:
-                self.toast(exc.error.message, error=True)
+            if seq == self._seq:
+                self._set_start_error(exc.error.message)
             return None
+        if seq != self._seq:
+            return None  # the mask changed while the preview was planned
         self.issues = result.issues
         self._show_errors()
         self._render_summary()
         if not result.ok:
             return result
         self.preview = result
+        self.preview_request = request
         self._render_preview(result)
         return result
+
+    async def launch(self) -> str | None:
+        """„Jetzt starten“: start the request of the shown preview, once, and go to its run.
+        A refusal with problems puts them at their fields (the preview goes); any other error
+        stands as a sentence at the mask. Returns the run ID."""
+        request = self.preview_request
+        if self._launching or self.started is not None or request is None:
+            return None
+        self._launching = True
+        self._lock_launch(True)
+        set_disabled(self.start_button, True)
+        try:
+            started = await self.api.start_action_run(request)
+        except ApiException as exc:
+            self._launching = False
+            self._refused(exc)
+            return None
+        self.started = started.run_id
+        if self.toast is not None:
+            self.toast("Run gestartet", ("Zum Run", f"/runs/{started.run_id}"))
+        ui.navigate.to(f"/runs/{started.run_id}")
+        return started.run_id
+
+    def _refused(self, exc: ApiException) -> None:
+        issues = list(exc.error.issues or [])
+        self._clear_preview()
+        if exc.error.code is ErrorCode.CONFIG_INVALID and issues:
+            self._seq += 1  # an older check must not hide these problems
+            self.issues = issues
+            self._show_errors()
+            self._render_summary()
+            self._focus("#act-checks")
+            return
+        self._show_errors()  # „Start“ as the checks say
+        self._set_start_error(exc.error.message)
+
+    def _set_start_error(self, message: str) -> None:
+        """A sentence at the mask that stays until you change something."""
+        self.start_error = message
+        self.start_error_box.set_content(
+            f'<div class="banner err" role="alert" data-mark="start-error" tabindex="-1" '
+            f'id="act-start-error"><div class="txt"><b>Nicht gestartet.</b> {esc(message)}'
+            "</div></div>"
+            if message
+            else ""
+        )
+        if message:
+            self._focus("#act-start-error")
+
+    def _lock_launch(self, locked: bool) -> None:
+        button_ = getattr(self, "launch_button", None)
+        if button_ is not None and not button_.is_deleted:
+            set_disabled(button_, locked)
+
+    def _focus(self, selector: str) -> None:
+        self.overlay.element.client.run_javascript(
+            f"arr.whenEl({selector!r}, (el) => {{ el.scrollIntoView({{block: 'center'}}); "
+            "el.focus({preventScroll: true}); })"
+        )
+
+    def back_to_mask(self) -> None:
+        """„Zurück zur Maske“: the preview goes, the focus returns to „Start“."""
+        self._clear_preview()
+        self._focus("#action-start-go")
 
     # -- rendering ---------------------------------------------------------------------------
 
@@ -304,6 +408,7 @@ class ActionStartMask:
         self.overlay.body.clear()
         with self.overlay.body, ui.element("div").classes("act-grid").props("data-form-scope"):
             with ui.element("div").classes("act-form"):
+                self.start_error_box = raw("", tag="div").mark("action-start-error")
                 self.preview_box = ui.element("div").mark("action-preview")
                 self._section_what()
                 self._section_with()
@@ -807,15 +912,34 @@ class ActionStartMask:
 
     # -- changes -----------------------------------------------------------------------------
 
+    def _clear_preview(self) -> None:
+        self.preview = None
+        self.preview_request = None
+        self.preview_box.clear()
+
     def _changed(self) -> None:
-        """Any change makes a shown preview stale: it goes away."""
-        if self.preview is not None:
-            self.preview = None
-            self.preview_box.clear()
+        """Any change makes a shown preview stale (it goes away) and ends a start error."""
+        if self.preview is not None or self.preview_request is not None:
+            self._clear_preview()
+        if self.start_error:
+            self._set_start_error("")
 
     def _text(self, key: str, value: str) -> None:
         self.texts[key] = value
         self._changed()
+        self._typed += 1
+        self._unchecked = True
+        set_disabled(self.start_button, False)  # „Start“ checks the typed text itself
+        background_tasks.create(self._check_later(self._typed), name="arr-action-check-later")
+
+    async def _check_later(self, typed: int) -> None:
+        """Check once typing has paused for `CHECK_DELAY` (docs/08 K7)."""
+        await self._pause()
+        if typed == self._typed and self.is_open:
+            await self.check()
+
+    async def _pause(self) -> None:
+        await asyncio.sleep(CHECK_DELAY)
 
     def _schedule(self) -> None:
         """Check soon (handlers of fields are synchronous: „zurücksetzen“ calls them so)."""
@@ -890,7 +1014,7 @@ class ActionStartMask:
         for index, slot in enumerate(self.row_errors):
             slot.set_content(esc(rows.get(str(index), "")))
         blocked = bool(self.issues or self.local)
-        set_disabled(self.start_button, blocked)
+        set_disabled(self.start_button, blocked and not self._unchecked)
         if blocked:
             self.start_button.props('aria-describedby="act-checks"')
         else:
@@ -1026,8 +1150,8 @@ class ActionStartMask:
             )
         self.summary_box.set_content(
             f'<dl class="kv-tight small">{rows}</dl>{dev_html}{checks}'
-            f'<p class="small muted">{esc(PROTOTYPE_LINE)} „Start“ zeigt nur, was gestartet '
-            "würde.</p>"
+            '<p class="small muted">„Start“ zeigt zuerst, was gestartet wird; der Run beginnt '
+            "erst mit „Jetzt starten“.</p>"
         )
 
     def _render_preview(self, preview: ActionStartPreview) -> None:
@@ -1035,15 +1159,24 @@ class ActionStartMask:
         if preview.inputs:
             rows = "".join(
                 f"<tr><td>{esc(KIND_WORD[i.kind])}</td><td>{shown(i.source)}</td>"
-                f'<td class="mono">{shown(i.target)}</td><td>{esc(size_text(i.size_bytes))}</td>'
-                "</tr>"
+                f'<td class="mono">{shown(i.target)}</td><td>{esc(files_text(i.files))}</td>'
+                f"<td>{esc(size_text(i.size_bytes))}</td></tr>"
                 for i in preview.inputs
             )
             inputs = (
                 '<table class="tbl compact"><thead><tr><th>Art</th><th>Quelle</th>'
-                f"<th>Ziel im Startordner</th><th>Größe</th></tr></thead><tbody>{rows}</tbody>"
-                "</table>"
+                "<th>Ziel im Startordner</th><th>Dateien</th><th>Größe</th></tr></thead>"
+                f"<tbody>{rows}</tbody></table>"
             )
+            skipped = "".join(
+                f'<p class="small" data-mark="preview-skipped">Nicht kopiert aus '
+                f'<span class="mono">{shown(i.target)}</span>:</p><ul class="small">'
+                + "".join(f"<li>{shown(line)}</li>" for line in i.skipped)
+                + "</ul>"
+                for i in preview.inputs
+                if i.skipped
+            )
+            inputs += skipped
         else:
             inputs = '<p class="small muted">Keine Eingaben.</p>'
         outline = "".join(f"<li>{shown(line)}</li>" for line in preview.context_outline)
@@ -1054,13 +1187,12 @@ class ActionStartMask:
         )
         agent = "".join(f"<li>{shown(line)}</li>" for line in preview.agent)
         limits = "".join(f"<li>{shown(line)}</li>" for line in preview.limits)
-        with self.preview_box:
+        with self.preview_box, ui.element("section").classes("card act-preview"):
             raw(
-                '<section class="card act-preview" data-mark="preview">'
-                '<h3 id="act-preview-h" tabindex="-1">Vorschau: das würde gestartet</h3>'
-                f'<div class="banner info banner-sm" role="status"><div class="txt"><b>'
-                f"{esc(PROTOTYPE_LINE)}</b> Run „{shown(preview.run_name)}“ wird nicht angelegt, "
-                "nichts wird kopiert.</div></div>"
+                '<div data-mark="preview">'
+                '<h3 id="act-preview-h" tabindex="-1">Das wird gestartet</h3>'
+                '<p class="small">Prüfe die Angaben. Erst „Jetzt starten“ legt den Run '
+                f"„{shown(preview.run_name)}“ an und kopiert die Eingaben.</p>"
                 f"<h4>Startordner</h4><p class='small'>{shown(preview.start_folder)}</p>"
                 f"<h4>Eingaben</h4>{inputs}"
                 f'<h4>Kontextdatei (Gliederung)</h4><ol class="small">{outline}</ol>'
@@ -1068,12 +1200,21 @@ class ActionStartMask:
                 f"<h4>Zusatz zum Auftrag</h4>{addition}"
                 f'<h4>Agent</h4><ul class="small">{agent}</ul>'
                 f'<h4>Grenzen</h4><ul class="small">{limits}</ul>'
-                "</section>"
+                "</div>"
             )
+            with ui.element("div").classes("btn-row act-launch"):
+                self.launch_button = button("Jetzt starten", self.launch, classes="btn primary")
+                self.launch_button.mark("action-launch")
+                button("Zurück zur Maske", self.back_to_mask, classes="btn").mark("action-back")
         self.overlay.element.client.run_javascript(
             "arr.whenEl('#act-preview-h', (h) => { h.scrollIntoView({block: 'start'}); "
             "h.focus({preventScroll: true}); })"
         )
+
+
+def files_text(files: int | None) -> str:
+    """„1 Datei“, „12 Dateien“, empty when unknown."""
+    return "" if files is None else count_text(files, "Datei", "Dateien")
 
 
 def _int(text: str) -> int | None:

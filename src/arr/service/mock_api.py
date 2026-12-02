@@ -410,6 +410,7 @@ class _Run:
     status_since: float | None = None
     status_detail: str | None = None
     elapsed_frozen: float | None = None
+    action: str | None = None
     stage: StageRef | None = None
     wall_time_s: int | None = 7200
     budget_usd: float | None = 20.0
@@ -5966,6 +5967,7 @@ class MockApi:
             name=run.name,
             project=run.project,
             skill=run.skill,
+            action=run.action,
             topology=run.topology,
             status=run.status,
             status_since=run.status_since,
@@ -8309,9 +8311,11 @@ class MockApi:
                 ErrorCode.CONFIG_INVALID, preview.issues[0].message, issues=preview.issues
             )
         task = "\n\n".join(t for t in (preview.task, preview.addition) if t)
-        return await self.start_run(
+        started = await self.start_run(
             {"project": request.project, "task_md": task, "name": preview.run_name}
         )
+        self.state.runs[started.run_id].action = request.action
+        return started
 
     async def install_start_actions(self) -> "StartActionsResult":
         """The start actions of the package in memory; never replaces an action."""

@@ -623,3 +623,96 @@ async def test_the_size_of_the_assignment_counts_bytes(wf: Path) -> None:
     preview = await api.preview_action_start(request())
     assert [i.path for i in preview.issues] == ["action"]
     await api.close()
+
+
+# --- W4c-05: what the scan could not read is no source ------------------------------------------
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+@pytest.mark.parametrize("closed", ["file", "folder"])
+async def test_what_the_scan_could_not_read_locks_the_parts_that_would_copy_it(
+    wf: Path, closed: str
+) -> None:
+    """The real scan with a transcript (or its agent folder) at mode 0, readable again
+    afterwards: the transcript and the whole run with transcripts stay locked, with the way
+    out; the submission is still a source; a start with the locked part copies nothing."""
+    from arr.runs.secret_scan import record_scan, scan_run_dir
+
+    api = make_api(wf, {"solver": HAND_IN})
+    source = await source_run(api, wf)
+    run_id = source.name
+    transcript = source / "agents" / "solver" / "transcript.md"
+    target = transcript if closed == "file" else transcript.parent
+    mode = stat.S_IMODE(target.stat().st_mode)
+    target.chmod(0)
+    try:
+        report = scan_run_dir(source, {})
+    finally:
+        target.chmod(mode)
+    named = "agents/solver/transcript.md" if closed == "file" else "agents/solver"
+    assert report.skipped == [named]
+    record_scan(source, report)
+    assert transcript.read_text("utf-8")  # readable now, still no source
+    [part] = await api.list_input_sources("demo", InputKind.TRANSCRIPT, run_id)
+    assert not part.selectable
+    assert f"„{named}“ nicht lesen" in str(part.reason)
+    assert f"arr runs scan {run_id}" in str(part.reason)
+    [sub] = await api.list_input_sources("demo", InputKind.SUBMISSION, run_id)
+    assert sub.selectable
+    [whole] = await api.list_input_sources("demo", InputKind.RUN, run_id)
+    assert whole.selectable  # without transcripts it copies none of them
+    items = [
+        ActionInput(kind=InputKind.TRANSCRIPT, run_id=run_id, part="solver"),
+        ActionInput(kind=InputKind.RUN, run_id=run_id, with_transcripts=True),
+    ]
+    preview = await api.preview_action_start(request(inputs=items))
+    assert [i.path for i in preview.issues] == ["inputs[0]", "inputs[1]"]
+    assert all("nicht lesen" in i.message for i in preview.issues)
+    with pytest.raises(ApiException) as error:
+        await api.start_action_run(request(inputs=items))
+    assert error.value.error.issues == preview.issues
+    assert [r.name for r in (wf / "runs").iterdir()] == [run_id]
+    ok = await api.preview_action_start(
+        request(inputs=[ActionInput(kind=InputKind.SUBMISSION, run_id=run_id, part=sub.part)])
+    )
+    assert ok.ok
+    await api.close()
+
+
+async def test_a_scan_that_read_nothing_locks_the_whole_run(wf: Path) -> None:
+    from arr.runs.secret_scan import ScanReport, record_scan
+
+    api = make_api(wf, {"solver": HAND_IN})
+    source = await source_run(api, wf)
+    record_scan(source, ScanReport(skipped=["."]))
+    for kind in (InputKind.RUN, InputKind.SUBMISSION, InputKind.TRANSCRIPT, InputKind.CHANNEL):
+        parts = await api.list_input_sources("demo", kind, source.name)
+        assert parts and not any(p.selectable for p in parts), kind
+        assert "den Run nicht lesen" in str(parts[0].reason)
+    await api.close()
+
+
+@pytest.mark.parametrize("skipped", ["agents/solver", ["agents/solver", 3], {"a": 1}])
+async def test_skipped_of_another_form_counts_as_no_scan(wf: Path, skipped: Any) -> None:
+    """A report without `skipped` (runs before W4c-05) counts as before
+    (`test_a_finding_next_to_a_part_does_not_lock_it`); one of another form as no scan."""
+    from arr.runs.orchestrator import OrchestratorLog
+
+    api = make_api(wf, {"solver": HAND_IN})
+    source = await source_run(api, wf)
+    OrchestratorLog(source).write("secret_scan", findings=[], skipped=skipped)
+    parts = await api.list_input_sources("demo", InputKind.SUBMISSION, source.name)
+    assert parts and not any(p.selectable for p in parts)
+    assert f"arr runs scan {source.name}" in str(parts[0].reason)
+    await api.close()
+
+
+async def test_a_report_without_skipped_still_counts(wf: Path) -> None:
+    from arr.runs.orchestrator import OrchestratorLog
+
+    api = make_api(wf, {"solver": HAND_IN})
+    source = await source_run(api, wf)
+    OrchestratorLog(source).write("secret_scan", clean=True, files=3, findings=[])
+    for kind in (InputKind.RUN, InputKind.SUBMISSION, InputKind.TRANSCRIPT):
+        assert all(p.selectable for p in await api.list_input_sources("demo", kind, source.name))
+    await api.close()

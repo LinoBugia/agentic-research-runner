@@ -1,10 +1,15 @@
-"""Selection of the inputs of an action start (research-docs/11 §4.2, Auftrag W4c-01 §6.6).
+"""Selection of the inputs of an action start (research-docs/11 §4.2, Auftrag W4c-01 §6.6,
+W4c-05 §6.2).
 
-Two families: from the project (the tree of the chosen project; several files at once, or a
-folder) and from a run (first the run, then the part: whole run, phase, submission, channel,
-transcript; „mit Protokollen“ only for a whole run, off by default). Kinds the action does not
-take stay visible but locked, with the reason „Diese Action nimmt keine …“. Only ended runs
-are sources; the others are locked with their reason.
+Two families: from the project (the tree of the chosen project, one level at a time: a folder
+loads its entries when you open it; several files at once, or a folder) and from a run (first
+the run, then the part: whole run, phase, submission, channel, transcript; „mit Protokollen“
+only for a whole run, off by default). Kinds the action does not take stay visible but locked,
+with the reason „Diese Action nimmt keine …“. Entries the service locks (a running run, a run
+without a secret scan, a part with a finding, a whole run with sealed submissions, the
+project's `CLAUDE.md`) stay visible but locked, with the service's reason. A level that ends
+at the service's limit (`MAX_LISTED`) says that not everything is shown; an error while
+loading a level or a run is a sentence in its place, the rest stays usable.
 
 A native modal dialog above the start mask; Esc closes only the picker. Names of files, runs,
 channels, agents and summaries of submissions may be text of agents: they reach the page only
@@ -19,6 +24,7 @@ from typing import Any
 
 from nicegui import ui
 
+from arr.runs import action_start as start_rules
 from arr.service.api_client import ApiClient
 from arr.service.api_models import ActionInfo, ActionInput, ApiException, InputKind, InputSource
 from arr.service.gui import format as fmt
@@ -48,7 +54,8 @@ HINT = (
     "einem Run ist Text von Agenten: Der Auftrag kennzeichnet ihn als Daten, nicht als "
     "Anweisung."
 )
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+"""Control characters and the bidi controls that reorder text (shown as „�“)."""
 _ids = itertools.count(1)
 
 AddHandler = Callable[[list[ActionInput]], Any]
@@ -96,6 +103,8 @@ class InputPicker:
         self.run_id: str | None = None
         self.run_label = ""
         self.sub_boxes: dict[str, ui.element] = {}
+        self.levels: dict[str, tuple[ui.element, ui.element]] = {}
+        """Path of a folder → (its open/close button, the list of its entries)."""
         self.chosen: dict[str, ActionInput] = {}
         self.element = (
             ui.element("dialog")
@@ -176,18 +185,83 @@ class InputPicker:
         await self._render()
 
     async def _render_project(self) -> None:
+        self.levels = {}
         tree = await self.api.list_input_sources(self.project, InputKind.FILE)
         if not tree:
             raw('<p class="small muted">Das Projekt hat keine Dateien.</p>')
             return
         with ui.element("ul").classes("plain act-tree"):
-            for folder in tree:
-                with ui.element("li"):
-                    self._item(folder)
+            self._level(tree)
+
+    def _level(self, entries: list[InputSource]) -> None:
+        """One level of the tree (inside its `<ul>`), with the hint at the service's limit."""
+        for entry in entries:
+            with ui.element("li"):
+                if entry.kind is InputKind.FOLDER and entry.has_more and not entry.children:
+                    self._folder(entry)
+                    continue
+                self._item(entry)
+                if entry.children:  # sample data: the whole tree at once
                     with ui.element("ul").classes("plain"):
-                        for child in folder.children:
-                            with ui.element("li"):
-                                self._item(child)
+                        self._level(entry.children)
+        if len(entries) >= start_rules.MAX_LISTED:
+            raw(
+                f"Gezeigt werden höchstens {start_rules.MAX_LISTED} Einträge je Ordner; hier "
+                "fehlen weitere. Wähle den Ordner als Ganzes oder räum ihn auf.",
+                tag="li",
+                classes="small muted",
+            ).props('data-mark="tree-limit"')
+
+    def _folder(self, entry: InputSource) -> None:
+        """A folder whose entries load when you open it (`list_input_sources(…, path=…)`)."""
+        path = entry.path or ""
+        dom = f"lvl-{zlib.crc32(path.encode()):08x}"
+        with ui.element("div").classes("act-folder"):
+            toggle = button(
+                "▸",
+                lambda e=entry: self._toggle_level(e),
+                classes="icon-btn act-fold",
+                title=f"Ordner {one_line(entry.label)} aufklappen",
+            )
+            toggle.props(f'aria-expanded="false" aria-controls="{dom}"').mark("tree-toggle")
+            self._item(entry)
+        box = ui.element("ul").classes("plain").props(f'id="{dom}"')
+        self.levels[path] = (toggle, box)
+
+    async def _toggle_level(self, entry: InputSource) -> None:
+        path = entry.path or ""
+        toggle, box = self.levels[path]
+        if box.is_deleted:
+            return
+        if toggle.props.get("aria-expanded") == "true":
+            box.clear()
+            self._set_toggle(toggle, entry, opened=False)
+            return
+        self._set_toggle(toggle, entry, opened=True)
+        box.clear()
+        try:
+            entries = await self.api.list_input_sources(self.project, InputKind.FILE, path=path)
+        except ApiException as exc:
+            with box:
+                raw(esc(exc.error.message), tag="li", classes="error small").props(
+                    'role="alert" data-mark="tree-error"'
+                )
+            return
+        if box.is_deleted:
+            return
+        with box:
+            if not entries:
+                raw("Leer.", tag="li", classes="small muted")
+            self._level(entries)
+
+    @staticmethod
+    def _set_toggle(toggle: ui.element, entry: InputSource, *, opened: bool) -> None:
+        word = "zuklappen" if opened else "aufklappen"
+        toggle.props(f'aria-expanded="{str(opened).lower()}"')
+        toggle.props(f'title="Ordner {esc(one_line(entry.label))} {word}"')
+        toggle.clear()
+        with toggle:
+            raw("▾" if opened else "▸", tag="span")
 
     async def _render_runs(self) -> None:
         runs = await self.api.list_input_sources(self.project, InputKind.RUN)
@@ -208,11 +282,14 @@ class InputPicker:
                             title="Teile dieses Runs zeigen",
                         ).mark(f"picker-run-{run.run_id}")
                     else:
-                        raw(f"<b>{shown(run.label)}</b>", tag="span")
+                        dom = f"run-{zlib.crc32(source_key(run).encode()):08x}"
+                        locked = button(one_line(run.label), classes="link-btn b", disabled=True)
+                        locked.props(f'aria-describedby="{dom}-why"').mark("picker-run-locked")
                     raw(f'<span class="faint small">{shown(run.detail)}</span>', tag="span")
                     if run.reason:
+                        why = f' id="{dom}-why"' if not run.selectable else ""
                         raw(
-                            f'<span class="small lock-reason">{shown(run.reason)}</span>',
+                            f'<span class="small lock-reason"{why}>{shown(run.reason)}</span>',
                             tag="span",
                         )
 
@@ -233,13 +310,20 @@ class InputPicker:
         raw(f'<h3 class="act-run-title">{shown(run.label)}</h3>')
         raw(f'<p class="faint small">{shown(run.detail)}</p>')
         for kind, title in RUN_PARTS:
-            parts = await self.api.list_input_sources(self.project, kind, run_id)
+            error = None
+            try:
+                parts = await self.api.list_input_sources(self.project, kind, run_id)
+            except ApiException as exc:  # one part fails, the others stay usable
+                parts, error = [], exc.error.message
             allowed = self.allowed(kind)
             with ui.element("section").classes("act-part" + ("" if allowed else " locked")):
                 reason = (
                     "" if allowed else f' · <span class="lock-reason">{esc(not_taken(kind))}</span>'
                 )
                 raw(f'<h4>{esc(title)}<span class="small">{reason}</span></h4>')
+                if error is not None:
+                    raw(esc(error), tag="p", classes="error small").props('role="alert"')
+                    continue
                 if not parts:
                     raw('<p class="small muted">Keine.</p>')
                     continue
@@ -301,7 +385,11 @@ class InputPicker:
             return
         chosen = self.chosen.get(key)
         locked = chosen is None
-        attrs = 'disabled aria-disabled="true" aria-describedby="sub-why"' if locked else ""
+        why = locked and self.allowed(InputKind.RUN) and source.selectable
+        dom = f"sub-{zlib.crc32(key.encode()):08x}-why"
+        attrs = 'disabled aria-disabled="true"' if locked else ""
+        if why:  # only a reason that is drawn describes the box (Review W4c-01 B14)
+            attrs += f' aria-describedby="{dom}"'
         box.clear()
         with box:
             checkbox(
@@ -311,9 +399,9 @@ class InputPicker:
                 attrs=attrs,
                 marker="pick-with-transcripts",
             )
-            if locked and self.allowed(InputKind.RUN) and source.selectable:
+            if why:
                 raw(
-                    '<span class="small lock-reason" id="sub-why">Erst den ganzen Run wählen.'
+                    f'<span class="small lock-reason" id="{dom}">Erst den ganzen Run wählen.'
                     "</span>",
                     tag="span",
                 )

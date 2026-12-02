@@ -733,9 +733,19 @@ MAX_LOG_BYTES = 64 * 1024 * 1024
 """Largest `orchestrator.jsonl` read for the secret scan; a larger one counts as unscanned."""
 
 
-def _scan_findings(root: int) -> list[dict[str, Any]] | None:
-    """The findings of the last `secret_scan` of a run (`orchestrator.jsonl`: file, line and
-    kind, never a value); None without such an entry or when the log is not readable."""
+@dataclasses.dataclass(frozen=True, slots=True)
+class ScanResult:
+    """What the last `secret_scan` of a run says about its files: the findings (file, line,
+    kind, never a value) and the files and folders it could not read (`"."`: the whole run)."""
+
+    findings: list[dict[str, Any]]
+    unread: list[str]
+
+
+def _scan_findings(root: int) -> ScanResult | None:
+    """The last `secret_scan` of a run (`orchestrator.jsonl`); None without such an entry,
+    when the log is not readable, or when `findings` or `skipped` have another form. A report
+    without `skipped` (before W4c-05) read nothing as unreadable."""
     data = _read_small(root, "orchestrator.jsonl", MAX_LOG_BYTES)
     if data is None:
         return None
@@ -753,18 +763,44 @@ def _scan_findings(root: int) -> list[dict[str, Any]] | None:
     found = report.get("findings") if isinstance(report, dict) else None
     if not isinstance(found, list):
         return None  # no entry, or one of another form: counts as not scanned, never as clean
-    return [f for f in found if isinstance(f, dict)]
+    unread = report.get("skipped", []) if isinstance(report, dict) else []
+    if not isinstance(unread, list) or not all(isinstance(u, str) for u in unread):
+        return None  # another form: not scanned
+    return ScanResult([f for f in found if isinstance(f, dict)], unread)
+
+
+UNREAD = (
+    "Der Secret-Scan konnte {where} nicht lesen; deshalb ist dieser Teil keine Quelle. Prüfe "
+    "die Rechte und starte den Scan neu mit „arr runs scan {run}“."
+)
+
+
+def _covers(piece: str, entry: str) -> bool:
+    """Whether a part copying `piece` would copy `entry` of the scan (the same file, a file
+    below a folder, or a folder below a copied folder); `"."` covers everything."""
+    return (
+        entry == "."
+        or entry == piece
+        or piece.startswith(entry + "/")
+        or entry.startswith(piece + "/")
+    )
 
 
 def _locked(
-    part: RunPart, kind: str, findings: list[dict[str, Any]] | None, sealed: bool, run: str
+    part: RunPart, kind: str, scan: ScanResult | None, sealed: bool, run: str
 ) -> str | None:
     """Why a part is no source: the run was never scanned, a finding of the scan lies in a
-    file the part copies (only where it is, kind and line, never the value), or a whole run
-    with sealed submissions (their heads stand in `submissions.json` and the overview)."""
-    if findings is None:
+    file the part copies (only where it is, kind and line, never the value), the scan could
+    not read a file or folder the part copies (it may hold a secret nobody looked at), or a
+    whole run with sealed submissions (their heads stand in `submissions.json` and the
+    overview)."""
+    if scan is None:
         return NO_SCAN.format(run=run)
-    for finding in findings:
+    for entry in scan.unread:
+        if any(_covers(p.source, entry) for p in part.pieces):
+            where = "den Run" if entry == "." else f"„{_shown(entry, 120)}“"
+            return UNREAD.format(where=where, run=run)
+    for finding in scan.findings:
         file = finding.get("file")
         if not isinstance(file, str):
             continue

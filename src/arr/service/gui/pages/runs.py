@@ -29,7 +29,7 @@ from arr.service.gui.components.base import button, esc, raw
 from arr.service.gui.components.page_state import forced_state, state_api
 from arr.service.gui.components.table import Column, Group, Row, table_html
 from arr.service.gui.layout import Frame
-from arr.service.gui.pages.run_detail_inputs import REPEAT_LABEL, repeat_href
+from arr.service.gui.pages.run_detail_inputs import REPEAT_LABEL, repeat_href, repeat_title
 from arr.service.gui.texts import (
     RUN_FILTER_LABELS,
     RUN_FILTER_SLUGS,
@@ -117,8 +117,8 @@ def run_row(run: RunSummary, now: float, approval_href: str | None) -> Row:
             if run.pinned
             else "",
             # V8: „Neuer Run“ with the inputs of this run; it starts only there
-            f'<a class="btn btn-sm ghost" href="{esc(repeat_href(run.id))}" '
-            f'data-mark="repeat-{esc(run.id)}" title="„Neuer Run“ mit den Eingaben dieses Runs" '
+            f'<a class="btn btn-sm ghost" href="{esc(repeat_href(run.id, run.action))}" '
+            f'data-mark="repeat-{esc(run.id)}" title="{esc(repeat_title(run.action))}" '
             f'aria-label="Run „{esc(run.name)}“ wiederholen">{REPEAT_LABEL}</a>',
         ],
         href=f"/runs/{run.id}",

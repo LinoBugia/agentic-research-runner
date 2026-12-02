@@ -1193,6 +1193,7 @@ def run_summary(
         name=name,
         project=meta.project,
         skill=skill,
+        action=meta.action,
         topology=topology,
         status=meta.status,
         status_since=status_since(entries, meta),

@@ -622,6 +622,9 @@ class RunSummary(ApiModel):
     name: str
     project: str
     skill: str | None = None
+    action: str | None = Field(
+        default=None, description="The action of an action run (W4c-04), else None"
+    )
     topology: TopologyKind
     status: RunStatus
     status_since: float | None = None

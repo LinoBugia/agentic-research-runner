@@ -74,7 +74,12 @@ from arr.service.gui.components.stage_bar import stage_bar_html
 from arr.service.gui.components.transcript_event import event_dom_id
 from arr.service.gui.layout import Frame
 from arr.service.gui.pages.run_detail_channel import ChannelView, unread_count
-from arr.service.gui.pages.run_detail_inputs import REPEAT_LABEL, InputsView, repeat_href
+from arr.service.gui.pages.run_detail_inputs import (
+    REPEAT_LABEL,
+    InputsView,
+    repeat_href,
+    repeat_title,
+)
 from arr.service.gui.pages.run_detail_log import LogView
 from arr.service.gui.pages.run_detail_overview import (
     agents_html,
@@ -389,7 +394,8 @@ class RunDetailPage:
                 ).mark("menu-copy")
                 # V8: „Neuer Run“ with everything of this run; it starts only there
                 raw(
-                    f'<a role="menuitem" href="{esc(repeat_href(run.id))}">{REPEAT_LABEL} …</a>',
+                    f'<a role="menuitem" href="{esc(repeat_href(run.id, run.action))}" '
+                    f'title="{esc(repeat_title(run.action))}">{REPEAT_LABEL} …</a>',
                     tag="span",
                 ).mark("repeat")
                 if not run.status.is_final:
