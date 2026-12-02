@@ -1,7 +1,8 @@
 """The mask „Action starten“ (Auftrag W4c-05), second part: the service's locks are visible
-with their reason (A6), text of agents only escaped (A7), only the newest check counts and text
-fields wait for a pause (A8), Review W4c-01 B14, no prototype line, „Jetzt starten“ with sample
-data (A9), „Wiederholen“ of an action run (A10). No model, no login.
+with their reason (A6), text of agents only escaped (A7), only the newest check counts (A8;
+when checks run, K7: tests/test_gui_action_start_rework.py), Review W4c-01 B14, no prototype
+line, „Jetzt starten“ with sample data (A9), „Wiederholen“ of an action run (A10). No model,
+no login.
 """
 
 import asyncio
@@ -28,9 +29,7 @@ from arr.service.api_models import (
     InputKind,
     InputSource,
     PreviewInput,
-    StartFolder,
 )
-from arr.service.gui.components import action_start as mask_module
 from arr.service.gui.components.action_start import ActionStartMask
 from arr.service.gui.components.input_picker import source_key
 from arr.service.mock_api import MockApi
@@ -169,8 +168,7 @@ def check_escaped(user: Any) -> str:
             text = str(value)
             assert "<script" not in text and "\u202e" not in text, key
             assert key == "innerHTML" or "\n" not in text, key  # attributes: one line
-            if key in ("title", "aria-label", "id", "aria-describedby"):
-                assert '"' not in text or "&quot;" in text, (key, text)
+            assert not key.startswith("on"), key  # no attribute made from a name (B2)
         content = str(getattr(node, "content", "") or "")
         for attrs in re.findall(r"<[a-z0-9]+([^>]*)>", content):
             assert "script" not in attrs and "alert" not in attrs, attrs
@@ -233,50 +231,6 @@ async def test_only_the_newest_check_counts_and_start_does_not_wait(
         assert shown is not None and shown.ok and mask.preview_request is not None
         assert mask.preview_request.name == "jetzt" and mask.issues == []
         assert "Das wird gestartet" in page_html(user) and "ALT" not in page_html(user)
-
-
-async def test_text_fields_wait_for_a_pause_choices_check_at_once(
-    api: MockApi, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert mask_module.CHECK_DELAY == 0.5  # docs/08 K7
-    holder: dict[str, ActionStartMask] = {}
-    async with gui_user(api) as user:
-
-        @ui.page("/maske-pause")
-        async def page() -> None:
-            holder["mask"] = ActionStartMask(api)
-
-        await user.open("/maske-pause")
-        mask = await open_mask(api, user, holder, "pruefen")
-        real = api.preview_action_start
-        calls: list[Any] = []
-
-        async def counting(request: Any) -> ActionStartPreview:
-            calls.append(request)
-            return await real(request)
-
-        pauses: list[asyncio.Event] = []
-
-        async def pause() -> None:
-            gate = asyncio.Event()
-            pauses.append(gate)
-            await gate.wait()
-
-        monkeypatch.setattr(api, "preview_action_start", counting)
-        monkeypatch.setattr(mask, "_pause", pause)
-        field = user.find(marker="field-name")
-        for text in ("L", "Le", "Lemma"):
-            field.trigger("input", text)
-        await until(lambda: len(pauses) == 3)
-        assert calls == []  # nothing while you type
-        for gate in pauses:
-            gate.set()
-        await until(lambda: calls)
-        await asyncio.sleep(0)  # let the two older waits end
-        assert [c.name for c in calls] == ["Lemma"]
-        one(user, "field-start_folder").trigger("change", StartFolder.PROJECT.value)
-        await until(lambda: len(calls) == 2)  # a choice: at once, no pause
-        assert calls[-1].start_folder is StartFolder.PROJECT
 
 
 # --- A9: B14, no prototype line, „Jetzt starten“ with sample data ----------------------------

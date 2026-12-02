@@ -716,3 +716,40 @@ async def test_a_report_without_skipped_still_counts(wf: Path) -> None:
     for kind in (InputKind.RUN, InputKind.SUBMISSION, InputKind.TRANSCRIPT):
         assert all(p.selectable for p in await api.list_input_sources("demo", kind, source.name))
     await api.close()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+async def test_an_unreadable_folder_inside_a_submission_locks_it(wf: Path) -> None:
+    """A folder at mode 0 inside a copied folder (a submission) at the scan, readable again
+    afterwards: the submission, its phase and the whole run are locked; a start copies
+    nothing (Review W4c-05 M22)."""
+    from arr.runs.secret_scan import record_scan, scan_run_dir
+
+    api = make_api(wf, {"solver": HAND_IN})
+    source = await source_run(api, wf)
+    run_id = source.name
+    sub_dir = next((source / "output" / "submissions").iterdir())
+    inner = sub_dir / "anhang"
+    inner.mkdir()
+    (inner / "notiz.md").write_text("x\n", "utf-8")
+    inner.chmod(0)
+    try:
+        report = scan_run_dir(source, {})
+    finally:
+        inner.chmod(0o755)
+    record_scan(source, report)
+    assert report.skipped == [f"output/submissions/{sub_dir.name}/anhang"]
+    for kind in (InputKind.SUBMISSION, InputKind.PHASE, InputKind.RUN):
+        parts = await api.list_input_sources("demo", kind, run_id)
+        assert parts and not any(p.selectable for p in parts), kind
+        assert "nicht lesen" in str(parts[0].reason)
+    [transcript] = await api.list_input_sources("demo", InputKind.TRANSCRIPT, run_id)
+    assert transcript.selectable
+    [sub] = await api.list_input_sources("demo", InputKind.SUBMISSION, run_id)
+    with pytest.raises(ApiException) as error:
+        await api.start_action_run(
+            request(inputs=[ActionInput(kind=InputKind.SUBMISSION, run_id=run_id, part=sub.part)])
+        )
+    assert [i.path for i in error.value.error.issues] == ["inputs[0]"]
+    assert [r.name for r in (wf / "runs").iterdir()] == [run_id]
+    await api.close()
