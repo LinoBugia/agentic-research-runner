@@ -69,6 +69,9 @@ dialog.dlg.act-picker { width: min(720px, 100vw - 32px); }
 .act-item { display: flex; flex-wrap: wrap; gap: 2px var(--s2); align-items: baseline; padding: 3px 0; }
 .act-item.locked label { color: var(--text-3); }
 .act-item .tag { margin-right: 2px; }
+.act-folder { display: flex; align-items: baseline; gap: 2px; margin-left: -22px; }
+.act-folder .act-fold { width: 20px; padding: 0; flex: none; }
+.act-folder .act-item { flex: 1; }
 .lock-reason { color: var(--text-2); }
 .lock-reason::before { content: "🔒 "; }
 .act-runs li.act-run { display: flex; flex-direction: column; gap: 1px; padding: 6px 0; border-bottom: 1px solid var(--border); }

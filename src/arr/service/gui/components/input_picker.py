@@ -224,6 +224,7 @@ class InputPicker:
                 title=f"Ordner {one_line(entry.label)} aufklappen",
             )
             toggle.props(f'aria-expanded="false" aria-controls="{dom}"').mark("tree-toggle")
+            toggle.props(f'aria-label="Ordner {esc(one_line(entry.label))} aufklappen"')
             self._item(entry)
         box = ui.element("ul").classes("plain").props(f'id="{dom}"')
         self.levels[path] = (toggle, box)
@@ -259,6 +260,7 @@ class InputPicker:
         word = "zuklappen" if opened else "aufklappen"
         toggle.props(f'aria-expanded="{str(opened).lower()}"')
         toggle.props(f'title="Ordner {esc(one_line(entry.label))} {word}"')
+        toggle.props(f'aria-label="Ordner {esc(one_line(entry.label))} {word}"')
         toggle.clear()
         with toggle:
             raw("▾" if opened else "▸", tag="span")

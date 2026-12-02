@@ -822,9 +822,11 @@ class ActionStartMask:
                         .props(f'id="input-{index}" data-mark="input-row"')
                     ):
                         extra = " · mit Protokollen" if item.with_transcripts else ""
+                        # „daten/lemma.md“: two files of the project may share a name
+                        name = item.path if item.kind.from_project and item.path else item.label
                         raw(
                             f'<span class="tag">{esc(KIND_WORD[item.kind])}</span>'
-                            f'<span class="mono-wrap">{shown(item.label)}{esc(extra)}</span>'
+                            f'<span class="mono-wrap">{shown(name)}{esc(extra)}</span>'
                             f'<span class="faint small">{esc(size_text(item.size_bytes))}</span>',
                             tag="span",
                         )
