@@ -564,14 +564,24 @@ class ApiClient(Protocol):
         ...
 
     async def list_input_sources(
-        self, project: str, kind: "InputKind", run_id: str | None = None
+        self,
+        project: str,
+        kind: "InputKind",
+        run_id: str | None = None,
+        path: str | None = None,
     ) -> list["InputSource"]:
-        """Sources for an input of `kind`: the tree of the project (file, folder), the runs of
-        the project (run kinds), or with `run_id` the parts of that run of this kind."""
+        """Sources for an input of `kind`: one level of the project's tree (file, folder; `path`
+        the folder below the top), the runs of the project (run kinds), or with `run_id` the
+        parts of that run of this kind."""
         ...
 
     async def preview_action_start(self, request: "ActionStartRequest") -> "ActionStartPreview":
-        """What a start would do, with issues per field; starts nothing (prototype)."""
+        """What a start would do, with issues per field; starts nothing."""
+        ...
+
+    async def start_action_run(self, request: "ActionStartRequest") -> "StartRunResponse":
+        """Start an action run from the mask: the same plan as the preview, checked again
+        right before, started the way `start_run` starts (`config_invalid` with the issues)."""
         ...
 
     async def install_start_actions(self) -> "StartActionsResult":

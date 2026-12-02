@@ -1350,6 +1350,47 @@ class ApprovalOverride(StrictModel):
     gatekeeper: GatekeeperSettings | None = None
 
 
+ACTION_FILE_CHARS = 256 * 1024
+"""Largest action file (bytes), as `arr.actions.MAX_ACTION_BYTES`."""
+ACTION_ADDITION_CHARS = 20_000
+"""Longest addition to the task of an action run."""
+ACTION_INPUTS = 20
+"""Most inputs of one action run."""
+
+
+class ActionSource(StrictModel):
+    """One chosen input of an action run (research-docs/11 §4.2, docs/11 §4.2): the kind and
+    its address, never a path from a run: `path` (relative, in the project) for `file` and
+    `folder`, else the run ID and the part (phase name, submission number, channel name,
+    agent ID). `with_transcripts` only for a whole run."""
+
+    kind: Literal["file", "folder", "run", "phase", "submission", "channel", "transcript"]
+    path: Annotated[str, Field(max_length=4096)] | None = None
+    run_id: Annotated[str, Field(max_length=128)] | None = None
+    part: Annotated[str, Field(max_length=128)] | None = None
+    with_transcripts: bool = False
+
+
+class ActionRun(StrictModel):
+    """`action:` of an action run (W4c-04, research-docs/11 §3.2, §3.4): the action as its
+    file was read at the start (`file`, the run keeps its own copy), the addition, the inputs
+    in the order of the mask and whether the project knowledge goes into the context. Only
+    the user's start in the GUI sets it; a request of Claude Code cannot (E15)."""
+
+    name: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
+    file: Annotated[str, Field(max_length=ACTION_FILE_CHARS)]
+    addition: Annotated[str, Field(max_length=ACTION_ADDITION_CHARS)] = ""
+    inputs: list[ActionSource] = Field(default_factory=list, max_length=ACTION_INPUTS)
+    project_knowledge: bool = False
+
+    @field_validator("file")
+    @classmethod
+    def _file_size(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > ACTION_FILE_CHARS:
+            raise ValueError("Die Action-Datei ist größer als 256 KB.")
+        return value
+
+
 class RunInput(_PlanFields):
     """Content of a `run.yaml` as passed in, stored as `run.input.yaml` (docs/02 §3).
 
@@ -1379,6 +1420,7 @@ class RunInput(_PlanFields):
     phases: list[PhaseSpec] = Field(default_factory=list, max_length=MAX_PHASES)
     formats: dict[FormatName, OwnFormat] = Field(default_factory=dict, max_length=MAX_FORMATS)
     seed: dict[Slug, SeedSpec] = Field(default_factory=dict, max_length=MAX_SEEDS)
+    action: ActionRun | None = Field(default=None, description="Only of an action run (W4c-04)")
 
     @model_validator(mode="after")
     def _one_task(self) -> Self:

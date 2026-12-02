@@ -8287,14 +8287,31 @@ class MockApi:
         return mock_actions.create_action(self, request)
 
     async def list_input_sources(
-        self, project: str, kind: "InputKind", run_id: str | None = None
+        self,
+        project: str,
+        kind: "InputKind",
+        run_id: str | None = None,
+        path: str | None = None,
     ) -> "list[InputSource]":
-        """Sample file tree of a project, its runs, or the parts of one run."""
+        """Sample file tree of a project (whole, `path` unused), its runs, or the parts of one
+        run."""
         return mock_actions.list_input_sources(self, project, kind, run_id)
 
     async def preview_action_start(self, request: "ActionStartRequest") -> "ActionStartPreview":
         """What a start would do; never calls `start_run`."""
         return mock_actions.preview_action_start(self, request)
+
+    async def start_action_run(self, request: "ActionStartRequest") -> StartRunResponse:
+        """A sample run for a request without issues, through the sample `start_run`."""
+        preview = mock_actions.preview_action_start(self, request)
+        if not preview.ok:
+            raise ApiException.of(
+                ErrorCode.CONFIG_INVALID, preview.issues[0].message, issues=preview.issues
+            )
+        task = "\n\n".join(t for t in (preview.task, preview.addition) if t)
+        return await self.start_run(
+            {"project": request.project, "task_md": task, "name": preview.run_name}
+        )
 
     async def install_start_actions(self) -> "StartActionsResult":
         """The start actions of the package in memory; never replaces an action."""

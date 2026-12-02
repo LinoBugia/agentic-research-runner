@@ -260,20 +260,18 @@ async def test_the_page_shows_a_broken_skill_unchecked_and_locked(
 # --- A9: the page at the real service ---------------------------------------------------------
 
 
-async def test_the_page_lists_the_workfolder_and_locks_the_start(wf: Path) -> None:
+async def test_the_page_lists_the_workfolder_without_the_old_lock(wf: Path) -> None:
+    """Since W4c-04 the real service previews a start: the lock of W4c-03 („Der Start folgt im
+    nächsten Schritt.“) is gone (the mask itself is W4c-05's)."""
     async with real_user(wf) as (user, _api):
         await user.open("/actions")
         html = await see(user, "weiter-oder-stopp")
         for name in START_ACTIONS:
             assert f'href="/actions/{name}"' in html
         assert "nur mit Beispieldaten" not in html
-        await user.open("/actions/pruefen")
-        html = await see(user, "Der Start folgt im nächsten Schritt.")
-        assert 'aria-describedby="start-later"' in html
-        assert "Traceback" not in html
         await user.open("/actions/pruefen?start=1")
-        html = await see(user, "Der Start folgt im nächsten Schritt.")
-        assert "Action starten · pruefen" not in html  # the mask did not open
+        html = await see(user, "pruefen")
+        assert "Der Start folgt im nächsten Schritt." not in html and "Traceback" not in html
         await user.open("/actions/pruefen?tab=datei")
         html = await see(user, "actions/pruefen.md")
         assert "name: pruefen" in html

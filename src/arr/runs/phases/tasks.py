@@ -19,6 +19,12 @@ A run without a skill (W4b-06b, F1: the agent `solver` with one phase `arbeit`) 
 and usually no assignment in its project: its one assignment `NO_SKILL_TASK` comes from arr's
 package (`templates/run/ohne-skill.md`). Only a run without a skill reads it, and only under
 this one name; a run with a skill never does.
+
+An action run (W4c-04; research-docs/11 §3.4, Z8) has the assignment of its action as the task
+of the run: arr wrote it to `task.md` at the start (the action's task, the addition, the inputs
+as data). Its one action names `ACTION_TASK`; that name reads `task.md` of the run folder, as it
+is, without placeholders (an action has no parameters, O10). Only a run without a skill reads
+it, and only under this one name.
 """
 
 import json
@@ -35,7 +41,15 @@ from arr.resolve import _substitute, format_loc
 from arr.runs.phases.text import MAX_TASK_BYTES, line
 from arr.submissions.text import clean_text
 
-__all__ = ["NO_SKILL_TASK", "TASKS_DIR", "TASKS_INDEX", "TaskText", "Tasks", "load_tasks"]
+__all__ = [
+    "ACTION_TASK",
+    "NO_SKILL_TASK",
+    "TASKS_DIR",
+    "TASKS_INDEX",
+    "TaskText",
+    "Tasks",
+    "load_tasks",
+]
 
 TASKS_DIR = "tasks"
 TASKS_INDEX = "index.json"
@@ -45,6 +59,10 @@ NO_SKILL_TASK = "tasks/ohne-skill.md"
 """The assignment of a run without a skill; its text comes from the package (F1)."""
 NO_SKILL_LABEL = "arr"
 """Where the assignment of a run without a skill was found (`tasks/index.json`)."""
+ACTION_TASK = "action:task.md"
+"""The assignment of an action run: the run's own `task.md` (W4c-04)."""
+ACTION_LABEL = "task.md"
+"""Where the assignment of an action run was found (`tasks/index.json`)."""
 
 _GUARD = "\x00"
 """Put in front of a text so that a file that is exactly one placeholder is still „longer
@@ -164,6 +182,9 @@ def load_tasks(run_folder: Path, run: ResolvedRun, params: Mapping[str, Any]) ->
         where = f"Phase „{phase.name}“: Der Auftrag „{shown}“"
         if task.task not in cache and not run.skill and task.task == NO_SKILL_TASK:
             cache[task.task] = (_no_skill_text(), NO_SKILL_LABEL, None)
+        if task.task not in cache and not run.skill and task.task == ACTION_TASK:
+            text, problem = _read(run_folder / "task.md")
+            cache[task.task] = (text, ACTION_LABEL, problem)
         if task.task not in cache:
             path, label, problem = _problem(task.task, folders)
             text = None
@@ -175,7 +196,10 @@ def load_tasks(run_folder: Path, run: ResolvedRun, params: Mapping[str, Any]) ->
             issues.append(ConfigIssue(path_text, f"{where} {problem}."))
             continue
         local: list[ConfigIssue] = []
-        inserted = _substitute(_GUARD + text, params, loc, local)
+        if task.task == ACTION_TASK and label == ACTION_LABEL:
+            inserted: Any = _GUARD + text  # as written by arr at the start, no placeholders
+        else:
+            inserted = _substitute(_GUARD + text, params, loc, local)
         if local:
             issues += [ConfigIssue(path_text, f"{where}: {i.message}") for i in local]
             continue

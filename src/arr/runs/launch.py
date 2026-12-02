@@ -71,7 +71,7 @@ from arr.runs.inspect import (
 )
 from arr.runs.manager import Finalizer, RunManager, mark_interrupted_runs, set_run_status
 from arr.runs.orchestrator import ORCHESTRATOR_LOG, OrchestratorLog, profile_shown
-from arr.runs.prepare import PreparedAgent, RunMeta, load_run_meta, new_run_id
+from arr.runs.prepare import PreparedAgent, RunMeta, load_run_meta, new_run_id, run_label
 from arr.runs.secret_scan import (
     SCAN_KIND,
     ScanReport,
@@ -303,6 +303,10 @@ def _group_spec(workfolder: Path, run_input: RunInput, source: str) -> GroupSpec
     return load_group_spec(info.group_file)
 
 
+ACTION_ONLY_IN_GUI = "Action-Runs startest du in der Oberfläche unter Actions."
+"""Why a run input with a block `action:` is refused outside `start_action_run`."""
+
+
 def plan_launch(
     run_file: str | Path,
     *,
@@ -343,8 +347,12 @@ def plan_run_input(
     profiles: ProfilesFile | None = None,
     run_file: Path | None = None,
     source: str = "run.yaml",
+    action_start: bool = False,
 ) -> Launch:
     """Check a run given as data (the service's `start_run`, W3-01) like `plan_launch`.
+
+    A block `action:` is refused unless `action_start` (only the service's
+    `start_action_run`, W4c-04.1): action runs start from the GUI alone.
 
     `arr.yaml` → group skill → an old topology of `run.yaml` or the group is refused with
     its message, before the resolution can hide it (W4b-06b §6.1) → project → resolve with
@@ -352,6 +360,8 @@ def plan_run_input(
     origin in error messages.
     """
     root = Path(workfolder).expanduser().absolute()
+    if run_input.action is not None and not action_start:
+        raise ConfigError.single("action", ACTION_ONLY_IN_GUI, source=source)
     settings = load_workfolder_settings(root)
     if run_input.topology is not None:
         refuse_old_topology(run_input.topology.kind, source=source)
@@ -513,7 +523,7 @@ def reserve_run(
     runs.mkdir(parents=True, exist_ok=True)
     resolved = launch.resolved
     for _ in range(50):
-        run_id = new_run_id(resolved.project, resolved.skill, now=moment)
+        run_id = new_run_id(resolved.project, run_label(launch.run_input), now=moment)
         folder = runs / run_id
         try:
             folder.mkdir()
@@ -528,6 +538,7 @@ def reserve_run(
             name=resolved.name,
             created=moment.timestamp(),
             arr_version=__version__,
+            action=launch.run_input.action.name if launch.run_input.action else None,
         )
         (folder / "meta.json").write_text(meta.model_dump_json(indent=2) + "\n", encoding="utf-8")
         return folder

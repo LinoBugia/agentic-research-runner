@@ -1,0 +1,56 @@
+{
+ "ohne-skill/solver/AGENTS.md": "# Projekt\n\nText.\n\n<!-- arr:research-agent -->\n## Arbeiten in diesem Run\n\n- Run: `20261201-1200_demo_ohne-skill_abcd`\n- Du bist `solver` (Rolle: `solver`).\n- Dieser Ordner ist eine **Kopie** des Projekts „demo“. Änderungen bleiben in diesem Run, das Original wird nie verändert.\n- Du bist in keinem Gruppenchat.\n- Ergebnisse gibst du mit `submit` ab. Dateien in diesem Ordner sind Arbeitsmaterial; erst was du abgibst, zählt als Ergebnis.\n<!-- /arr:research-agent -->\n",
+ "ohne-skill/solver/CLAUDE.md": "# Projekt\n\nText.\n\n<!-- arr:research-agent -->\n## Arbeiten in diesem Run\n\n- Run: `20261201-1200_demo_ohne-skill_abcd`\n- Du bist `solver` (Rolle: `solver`).\n- Dieser Ordner ist eine **Kopie** des Projekts „demo“. Änderungen bleiben in diesem Run, das Original wird nie verändert.\n- Du bist in keinem Gruppenchat.\n- Ergebnisse gibst du mit `submit` ab. Dateien in diesem Ordner sind Arbeitsmaterial; erst was du abgibst, zählt als Ergebnis.\n<!-- /arr:research-agent -->\n",
+ "ohne-skill/solver/context.md": "# Projekt\n\nText.\n\n<!-- arr:research-agent -->\n## Arbeiten in diesem Run\n\n- Run: `20261201-1200_demo_ohne-skill_abcd`\n- Du bist `solver` (Rolle: `solver`).\n- Dieser Ordner ist eine **Kopie** des Projekts „demo“. Änderungen bleiben in diesem Run, das Original wird nie verändert.\n- Du bist in keinem Gruppenchat.\n- Ergebnisse gibst du mit `submit` ab. Dateien in diesem Ordner sind Arbeitsmaterial; erst was du abgibst, zählt als Ergebnis.\n<!-- /arr:research-agent -->\n",
+ "ohne-skill/solver/generated": [
+  "CLAUDE.md",
+  "AGENTS.md"
+ ],
+ "ohne-skill/solver/work": [
+  "AGENTS.md",
+  "CLAUDE.md",
+  "check.py",
+  "notes.md"
+ ],
+ "package": "# Auftrag – Phase „arbeit“, Durchlauf 1\n\nArbeite.\n\n## Aufgabe des Runs\n\nZeige A.\n\n## Abgabe\n\nFormat „text“.\nKopf: `status` (done oder not_solved; nicht gelöst mit Begründung ist eine gültige Abgabe), `summary` (ein bis drei Sätze), dazu `body` und `files` (Dateien aus deinem Arbeitsordner), optional `note_next` (Notiz an dich selbst).\nBei `done` gehört der Inhalt in `body` oder `files`.\n\nGib mit dem Werkzeug `submit` ab. Erst die Abgabe beendet diese Action; gibst du mehrmals ab, zählt die neueste. `get_assignment` zeigt dir diesen Auftrag noch einmal.\n",
+ "package-same-texts": "# Auftrag – Phase „arbeit“, Durchlauf 1\n\nZeige A.\n\n## Aufgabe des Runs\n\nZeige A.\n\n## Abgabe\n\nFormat „text“.\nKopf: `status` (done oder not_solved; nicht gelöst mit Begründung ist eine gültige Abgabe), `summary` (ein bis drei Sätze), dazu `body` und `files` (Dateien aus deinem Arbeitsordner), optional `note_next` (Notiz an dich selbst).\nBei `done` gehört der Inhalt in `body` oder `files`.\n\nGib mit dem Werkzeug `submit` ab. Erst die Abgabe beendet diese Action; gibst du mehrmals ab, zählt die neueste. `get_assignment` zeigt dir diesen Auftrag noch einmal.\n",
+ "skill/critic/AGENTS.md": "# Projekt\n\nText.\n\n<!-- arr:research-agent -->\n## Arbeiten in diesem Run\n\n- Run: `20261201-1201_demo_skill_abcd`\n- Du bist `critic` (Rolle: `critic`).\n- Die anderen Agenten:\n  - `m-1` (Rolle: `m`)\n  - `m-2` (Rolle: `m`)\n- Dieser Ordner ist eine **Kopie** des Projekts „demo“. Änderungen bleiben in diesem Run, das Original wird nie verändert.\n- Gruppenchats:\n  - `main`\n- Ergebnisse gibst du mit `submit` ab. Dateien in diesem Ordner sind Arbeitsmaterial; erst was du abgibst, zählt als Ergebnis.\n<!-- /arr:research-agent -->\n",
+ "skill/critic/CLAUDE.md": "# Projekt\n\nText.\n\n<!-- arr:research-agent -->\n## Arbeiten in diesem Run\n\n- Run: `20261201-1201_demo_skill_abcd`\n- Du bist `critic` (Rolle: `critic`).\n- Die anderen Agenten:\n  - `m-1` (Rolle: `m`)\n  - `m-2` (Rolle: `m`)\n- Dieser Ordner ist eine **Kopie** des Projekts „demo“. Änderungen bleiben in diesem Run, das Original wird nie verändert.\n- Gruppenchats:\n  - `main`\n- Ergebnisse gibst du mit `submit` ab. Dateien in diesem Ordner sind Arbeitsmaterial; erst was du abgibst, zählt als Ergebnis.\n<!-- /arr:research-agent -->\n",
+ "skill/critic/context.md": "# Projekt\n\nText.\n\n<!-- arr:research-agent -->\n## Arbeiten in diesem Run\n\n- Run: `20261201-1201_demo_skill_abcd`\n- Du bist `critic` (Rolle: `critic`).\n- Die anderen Agenten:\n  - `m-1` (Rolle: `m`)\n  - `m-2` (Rolle: `m`)\n- Dieser Ordner ist eine **Kopie** des Projekts „demo“. Änderungen bleiben in diesem Run, das Original wird nie verändert.\n- Gruppenchats:\n  - `main`\n- Ergebnisse gibst du mit `submit` ab. Dateien in diesem Ordner sind Arbeitsmaterial; erst was du abgibst, zählt als Ergebnis.\n<!-- /arr:research-agent -->\n",
+ "skill/critic/generated": [
+  "CLAUDE.md",
+  "AGENTS.md"
+ ],
+ "skill/critic/work": [
+  "AGENTS.md",
+  "CLAUDE.md",
+  "check.py",
+  "notes.md"
+ ],
+ "skill/m-1/AGENTS.md": "# Projekt\n\nText.\n\n<!-- arr:research-agent -->\n## Arbeiten in diesem Run\n\n- Run: `20261201-1201_demo_skill_abcd`\n- Du bist `m-1` (Rolle: `m`).\n- Die anderen Agenten:\n  - `m-2` (Rolle: `m`)\n  - `critic` (Rolle: `critic`)\n- Dieser Ordner ist eine **Kopie** des Projekts „demo“. Änderungen bleiben in diesem Run, das Original wird nie verändert.\n- Gruppenchats:\n  - `main`\n- Ergebnisse gibst du mit `submit` ab. Dateien in diesem Ordner sind Arbeitsmaterial; erst was du abgibst, zählt als Ergebnis.\n<!-- /arr:research-agent -->\n",
+ "skill/m-1/CLAUDE.md": "# Projekt\n\nText.\n\n<!-- arr:research-agent -->\n## Arbeiten in diesem Run\n\n- Run: `20261201-1201_demo_skill_abcd`\n- Du bist `m-1` (Rolle: `m`).\n- Die anderen Agenten:\n  - `m-2` (Rolle: `m`)\n  - `critic` (Rolle: `critic`)\n- Dieser Ordner ist eine **Kopie** des Projekts „demo“. Änderungen bleiben in diesem Run, das Original wird nie verändert.\n- Gruppenchats:\n  - `main`\n- Ergebnisse gibst du mit `submit` ab. Dateien in diesem Ordner sind Arbeitsmaterial; erst was du abgibst, zählt als Ergebnis.\n<!-- /arr:research-agent -->\n",
+ "skill/m-1/context.md": "# Projekt\n\nText.\n\n<!-- arr:research-agent -->\n## Arbeiten in diesem Run\n\n- Run: `20261201-1201_demo_skill_abcd`\n- Du bist `m-1` (Rolle: `m`).\n- Die anderen Agenten:\n  - `m-2` (Rolle: `m`)\n  - `critic` (Rolle: `critic`)\n- Dieser Ordner ist eine **Kopie** des Projekts „demo“. Änderungen bleiben in diesem Run, das Original wird nie verändert.\n- Gruppenchats:\n  - `main`\n- Ergebnisse gibst du mit `submit` ab. Dateien in diesem Ordner sind Arbeitsmaterial; erst was du abgibst, zählt als Ergebnis.\n<!-- /arr:research-agent -->\n",
+ "skill/m-1/generated": [
+  "CLAUDE.md",
+  "AGENTS.md"
+ ],
+ "skill/m-1/work": [
+  "AGENTS.md",
+  "CLAUDE.md",
+  "check.py",
+  "notes.md"
+ ],
+ "skill/m-2/AGENTS.md": "# Projekt\n\nText.\n\n<!-- arr:research-agent -->\n## Arbeiten in diesem Run\n\n- Run: `20261201-1201_demo_skill_abcd`\n- Du bist `m-2` (Rolle: `m`).\n- Die anderen Agenten:\n  - `m-1` (Rolle: `m`)\n  - `critic` (Rolle: `critic`)\n- Dieser Ordner ist eine **Kopie** des Projekts „demo“. Änderungen bleiben in diesem Run, das Original wird nie verändert.\n- Gruppenchats:\n  - `main`\n- Ergebnisse gibst du mit `submit` ab. Dateien in diesem Ordner sind Arbeitsmaterial; erst was du abgibst, zählt als Ergebnis.\n<!-- /arr:research-agent -->\n",
+ "skill/m-2/CLAUDE.md": "# Projekt\n\nText.\n\n<!-- arr:research-agent -->\n## Arbeiten in diesem Run\n\n- Run: `20261201-1201_demo_skill_abcd`\n- Du bist `m-2` (Rolle: `m`).\n- Die anderen Agenten:\n  - `m-1` (Rolle: `m`)\n  - `critic` (Rolle: `critic`)\n- Dieser Ordner ist eine **Kopie** des Projekts „demo“. Änderungen bleiben in diesem Run, das Original wird nie verändert.\n- Gruppenchats:\n  - `main`\n- Ergebnisse gibst du mit `submit` ab. Dateien in diesem Ordner sind Arbeitsmaterial; erst was du abgibst, zählt als Ergebnis.\n<!-- /arr:research-agent -->\n",
+ "skill/m-2/context.md": "# Projekt\n\nText.\n\n<!-- arr:research-agent -->\n## Arbeiten in diesem Run\n\n- Run: `20261201-1201_demo_skill_abcd`\n- Du bist `m-2` (Rolle: `m`).\n- Die anderen Agenten:\n  - `m-1` (Rolle: `m`)\n  - `critic` (Rolle: `critic`)\n- Dieser Ordner ist eine **Kopie** des Projekts „demo“. Änderungen bleiben in diesem Run, das Original wird nie verändert.\n- Gruppenchats:\n  - `main`\n- Ergebnisse gibst du mit `submit` ab. Dateien in diesem Ordner sind Arbeitsmaterial; erst was du abgibst, zählt als Ergebnis.\n<!-- /arr:research-agent -->\n",
+ "skill/m-2/generated": [
+  "CLAUDE.md",
+  "AGENTS.md"
+ ],
+ "skill/m-2/work": [
+  "AGENTS.md",
+  "CLAUDE.md",
+  "check.py",
+  "notes.md"
+ ]
+}
