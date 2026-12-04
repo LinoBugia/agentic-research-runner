@@ -73,6 +73,10 @@ async def test_the_preview_shows_the_task_with_the_values_in(wf: Path) -> None:
         ({**OK, "thema": "a\x07b"}, "params.thema", "Steuer- oder Richtungszeichen"),
         ({**OK, "thema": "a‮b"}, "params.thema", "Steuer- oder Richtungszeichen"),
         ({**OK, "thema": "a\nb"}, "params.thema", "nur eine Zeile"),
+        ({**OK, "thema": "a\u2028## Eingaben"}, "params.thema", "nur eine Zeile"),
+        ({**OK, "thema": "a\u2029b"}, "params.thema", "nur eine Zeile"),
+        ({**OK, "n": "1e16"}, "params.n", "höchstens 10^15"),
+        ({**OK, "n": "\u0663"}, "params.n", "ist eine Zahl"),
         ({**OK, "alt": "1"}, "params.alt", "hat die Action nicht"),
         ({**OK, "B‮": "1"}, "params", "hat die Action nicht"),
     ],
@@ -109,6 +113,24 @@ async def test_the_run_starts_with_the_values_in_and_keeps_them(wf: Path) -> Non
     await api.close()
 
 
+async def test_a_value_stands_in_task_md_in_the_line_the_preview_shows(wf: Path) -> None:
+    """Whatever `clean_text` does to the assignment: an accepted value breaks no line."""
+    value = "Primzahlen\u00a0– Zwillinge\u200b und \u00ab\u00bb"
+    api = make_api(wf, {"solver": HAND_IN})
+    req = request(params={**OK, "thema": value})
+    preview = await api.preview_action_start(req)
+    assert preview.ok, preview.issues
+    started = await api.start_action_run(req)
+    await scanned(api, started.run_id, wf)
+    task = (wf / "runs" / started.run_id / "task.md").read_text("utf-8")
+    [shown] = [line for line in preview.task.splitlines() if "Primzahlen" in line]
+    [stored] = [line for line in task.splitlines() if "Primzahlen" in line]
+    assert shown.startswith("Nenne 5 Ansätze zu Primzahlen") and stored == shown.replace(
+        "\u200b", ""
+    )
+    await api.close()
+
+
 async def test_the_size_check_counts_the_task_with_the_values_in(wf: Path) -> None:
     """Each value alone fits; 18 values of 2000 „ä“ (4000 bytes each) together break the limit
     of the assignment, 8 of them do not."""
@@ -120,10 +142,22 @@ async def test_the_size_check_counts_the_task_with_the_values_in(wf: Path) -> No
     assert (await api.preview_action_start(request(params=some))).ok
     values = {f"p{i}": "ä" * 2000 for i in range(18)} | {"faktor": "1"}
     preview = await api.preview_action_start(request(params=values))
-    assert [i.path for i in preview.issues] == ["action"], preview.issues
+    assert [i.path for i in preview.issues] == ["params"], preview.issues
+    assert "Mit diesen Werten" in preview.issues[0].message
+    assert "Kürze die Werte." in preview.issues[0].message
     with pytest.raises(ApiException):
         await api.start_action_run(request(params=values))
     assert not list((wf / "runs").iterdir())
+    await api.close()
+
+
+async def test_a_task_too_large_without_values_stays_at_the_action(wf: Path) -> None:
+    big = ACTION.replace("$e^{{a+b}}$ bleibt.", "x " * (MAX_TASK_BYTES // 2 + 10))
+    (wf / "actions" / "pruefen.md").write_text(big, "utf-8")
+    api = make_api(wf, {"solver": HAND_IN})
+    preview = await api.preview_action_start(request(params=OK))
+    assert [i.path for i in preview.issues] == ["action"], preview.issues
+    assert "Kürze ihn unter „Datei“" in preview.issues[0].message
     await api.close()
 
 

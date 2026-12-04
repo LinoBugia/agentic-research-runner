@@ -549,6 +549,7 @@ class ActionStartMask:
                 "Auftrag mit eingesetzten Werten.</span>",
                 tag="span",
             )
+            self._error_slot("params")  # a problem of all values together, e.g. the size
             for param in action.params:
                 key = param_key(param.name)
                 standard = param_text(param) if not param.required else None

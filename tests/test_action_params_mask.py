@@ -14,9 +14,10 @@ from mcp_kit import until
 from test_gui import gui_user
 from test_gui_action_start_more import elements
 from test_gui_action_start_rework import launch_buttons, mask_page
-from test_gui_actions import one, page_html, see, values
+from test_gui_actions import _walk, one, page_html, see, values
 
 from arr.actions import SkillSets, install_start_actions, read_action_text, start_action_text
+from arr.service.api_models import ActionStartPreview, FieldIssue
 from arr.service.mock_api import MockApi
 
 HOSTILE_DOC = "<script>alert(1)</script> a\"b'c\nzwei\u202eevil"
@@ -174,6 +175,50 @@ async def test_text_of_the_file_reaches_mask_and_overview_only_escaped(api: Mock
             for key, value in node.props.items():
                 if key != "innerHTML":
                     assert "\u202e" not in str(value) and "<script" not in str(value), key
+
+
+async def test_a_problem_of_all_values_stands_at_the_block_and_in_the_list(
+    api: MockApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The size check of the service names the values at `params` (no single field)."""
+    message = "Mit diesen Werten wird der Auftrag größer als 64 KB. Kürze die Werte."
+
+    async def too_large(req: Any) -> ActionStartPreview:
+        return ActionStartPreview(issues=[FieldIssue(path="params", message=message)])
+
+    monkeypatch.setattr(api, "preview_action_start", too_large)
+    async with gui_user(api) as user:
+        await user.open("/actions/ideen?start=1")
+        html = await see(user, message)
+        with user.client:
+            [block] = [n for n in elements(user) if n.props.get("data-mark") == "params"]
+            [slot] = [n for n in _walk(block) if n.props.get("id") == "err-params"]
+            assert getattr(slot, "content", "") == message
+        checks = html[html.index("Start gesperrt") :]
+        assert "Start gesperrt" in checks and message in checks
+
+
+ALM = "\u061c"  # Arabic Letter Mark: a direction mark the reader knows
+
+
+async def test_the_arabic_letter_mark_never_reaches_overview_or_mask(api: MockApi) -> None:
+    api.state.action_texts["marke"] = HOSTILE_ACTION.replace("boese", "marke").replace(
+        _DOC, f"vor{ALM}nach"
+    )
+    api.state.action_texts["standard"] = HOSTILE_ACTION.replace("boese", "standard").replace(
+        "'<b>fett</b> \"q\"'", f'"a{ALM}b"'
+    )
+    async with gui_user(api) as user:
+        await user.open("/actions/marke")
+        html = await see(user, 'data-mark="action-params"')
+        assert "vor�nach" in html
+        await user.open("/actions/marke?start=1")
+        html += await see(user, 'data-mark="params"')
+        await user.open("/actions/standard")
+        html += await see(user, "Steuer- oder Richtungszeichen")  # refused at its line
+        assert ALM not in html
+        for node in elements(user):
+            assert all(ALM not in str(value) for value in node.props.values()), node.props
 
 
 # --- A9: the start action `ideen` --------------------------------------------------------------

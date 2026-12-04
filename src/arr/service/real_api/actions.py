@@ -667,7 +667,7 @@ class _StartArea:
         done = [r for r in records if r is not None]
         # the task with the values in: size check, preview and run all see this text
         info = action_info(draft).model_copy(update={"task": fill_params(draft.task, values)})
-        _check_size(info, request, done, issue)
+        _check_size(info, draft.task, request, done, issue)
         if issues:
             return ActionStartPreview(issues=issues), None
         data = run_data(request, info, file_text, done, values)
@@ -731,17 +731,32 @@ def _sources_of(items: list[ActionInput]) -> tuple[list[ActionSource], list[int]
 
 
 def _check_size(
-    action: ActionInfo, request: ActionStartRequest, records: list[InputRecord], issue: Any
+    action: ActionInfo,
+    unfilled: str,
+    request: ActionStartRequest,
+    records: list[InputRecord],
+    issue: Any,
 ) -> None:
-    """The assignment (task, addition, inputs) must fit the runner's limit for a task
-    (`MAX_TASK_BYTES`, W4c-04.1): at the addition when only it breaks the limit."""
+    """The assignment (task with the values in, addition, inputs) must fit the runner's limit
+    for a task (`MAX_TASK_BYTES`, W4c-04.1): at the addition when only it breaks the limit, at
+    `params` when only the values do (`unfilled` is the task with its placeholders)."""
     limit = MAX_TASK_BYTES
-    if len(assignment_text(action.task, request.addition, records).encode("utf-8")) <= limit:
+
+    def fits(task: str, addition: str) -> bool:
+        return len(assignment_text(task, addition, records).encode("utf-8")) <= limit
+
+    if fits(action.task, request.addition):
         return
-    if len(assignment_text(action.task, "", records).encode("utf-8")) <= limit:
+    if fits(action.task, ""):
         issue(
             "addition",
             f"Mit diesem Zusatz wird der Auftrag größer als {limit // 1024} KB. Kürze den Zusatz.",
+        )
+        return
+    if fits(unfilled, ""):
+        issue(
+            "params",
+            f"Mit diesen Werten wird der Auftrag größer als {limit // 1024} KB. Kürze die Werte.",
         )
         return
     issue(
