@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from service_kit import make_workfolder
 from test_gui_projects_proto import element_props
-from test_gui_screens import see
+from test_gui_screens import see, see_project
 from test_gui_setup import real_user
 
 from arr.service.api_models import (
@@ -108,7 +108,7 @@ def test_new_projects_keep_the_old_rule() -> None:
 async def test_the_page_unlocks_a_folder_with_capitals(wf: Path) -> None:
     async with real_user(wf) as (user, _api):
         await user.open(f"/projekte/{UPPER}")
-        html = await see(user, UPPER)
+        html = await see_project(user, UPPER)
         assert "nimmt arr nicht" not in html
         for marker in ("open-vscode", "open-finder"):
             assert "disabled" not in element_props(user, marker), marker

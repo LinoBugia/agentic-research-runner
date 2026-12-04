@@ -14,6 +14,7 @@ from run_kit import FAST, done, fake_builders, say, turns, write_profiles
 from service_kit import hold_lock, make_run_folder, make_workfolder
 from test_gui import gui_user
 from test_gui_real import page_html, see
+from test_gui_screens import see_project
 from test_real_api_setup import fake_base_venv
 
 from arr.models import RunStatus
@@ -172,7 +173,7 @@ async def test_e3_project_with_all_checks_and_repair(wf: Path, tmp_path: Path) -
 
         (folder / ".mcp.json").unlink()
         await user.open("/projekte/ux3-collatz")
-        html = await see(user, ".mcp.json fehlt")
+        html = await see_project(user, "ux3-collatz", ".mcp.json fehlt")
         assert "unvollständig" in html and "Reparieren" in html
         user.find(marker="repair").click()
         await see(user, "„ux3-collatz“ repariert.")
@@ -250,7 +251,7 @@ async def test_a_file_that_is_not_utf8_leaves_the_pages_alive(wf: Path) -> None:
     (wf / "projects" / "kaputt" / "CLAUDE.md").write_bytes(b"\xff\xfe")
     async with real_user(wf) as (user, _api):
         await user.open("/projekte/kaputt")
-        html = await see(user, "CLAUDE.md lässt sich nicht lesen")
+        html = await see_project(user, "kaputt", "CLAUDE.md lässt sich nicht lesen")
         assert "UTF-8" in html and "✕" in html and "demo" in html
         await user.open("/neuer-run")
         await see(user, "demo")

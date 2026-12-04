@@ -7,7 +7,7 @@ import pytest
 from service_kit import make_workfolder
 from test_api_projects_real import YAML, skill
 from test_gui_projects_proto import checkbox_states, element_props, until
-from test_gui_screens import _walk, page_html, see
+from test_gui_screens import _walk, page_html, see, see_project
 from test_gui_setup import real_user
 
 from arr.project_context import BLOCKS, USER_AGENT_BLOCK
@@ -116,7 +116,7 @@ async def test_lone_mark_row_links_into_the_editor_and_repair_stays_a_button(wf:
     (wf / "projects" / "demo" / "AGENTS.md").unlink()
     async with real_user(wf) as (user, _api):
         await user.open("/projekte/demo")
-        html = await see(user, "CLAUDE.md: Marke ohne Partner in Zeile 2")
+        html = await see_project(user, "demo", "CLAUDE.md: Marke ohne Partner in Zeile 2")
         assert (
             'href="/projekte/demo?ansicht=claude-md&amp;bearbeiten=1">CLAUDE.md bearbeiten' in html
         )
