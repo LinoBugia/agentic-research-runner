@@ -12,7 +12,7 @@ from nicegui import ui
 from nicegui.testing.user import User
 from service_kit import make_workfolder
 from test_gui import gui_user
-from test_gui_screens import _walk, page_html, see
+from test_gui_screens import _walk, page_html, see, see_project
 from test_gui_setup import real_user
 
 from arr.service.api_models import (
@@ -169,7 +169,7 @@ async def test_a_lone_mark_is_shown_with_its_line_and_saved_anyway() -> None:
     line = ctx.issues[0].line
     async with gui_user(api) as user:
         await user.open(f"/projekte/{third}")
-        html = await see(user, f"CLAUDE.md: Marke ohne Partner in Zeile {line}")
+        html = await see_project(user, third, f"CLAUDE.md: Marke ohne Partner in Zeile {line}")
         assert "CLAUDE.md bearbeiten" in html and "unvollständig" in html
         await user.open(f"/projekte/{third}?ansicht=claude-md")
         html = await see(user, f"CLAUDE.md, Zeile {line}")
@@ -232,7 +232,7 @@ async def test_repair_of_claude_md_in_the_service_is_a_button_that_repairs(wf: P
     claude.write_text("# Projekt: demo\n\nMein Wissen.\n", "utf-8")
     async with real_user(wf) as (user, _api):
         await user.open("/projekte/demo")
-        html = await see(user, "CLAUDE.md ohne arr-Block")
+        html = await see_project(user, "demo", "CLAUDE.md ohne arr-Block")
         assert 'href="/projekte/demo">Reparieren</a>' not in html  # no link that only reloads
         user.find(marker="repair-claude_md").click()
         await see(user, "„demo“ repariert.")
@@ -262,7 +262,7 @@ async def test_names_titles_descriptions_and_claude_md_are_escaped() -> None:
     async with gui_user(api) as user:
         for view in ("", "?ansicht=claude-md", "?ansicht=skills"):
             await user.open(f"/projekte/{first}{view}")
-            html = await see(user, "&lt;script&gt;alert(1)&lt;/script&gt;")
+            html = await see_project(user, first, "&lt;script&gt;alert(1)&lt;/script&gt;")
             assert EVIL not in html and "<img src=x" not in html
         # a project name with markup, through the building blocks alone (A9 style)
         api.state.projects[1] = api.state.projects[1].model_copy(update={"name": "x" + EVIL})

@@ -15,14 +15,23 @@ from nicegui.testing.user import User
 from test_gui import gui_user  # same simulated user as the W1-06 GUI tests
 
 from arr.permissions.types import ApprovalStatus, DecisionAction
-from arr.service.api_models import ApiException, DecisionRequest, RunAction, UsageGroupBy
+from arr.service.api_models import (
+    ApiException,
+    DecisionRequest,
+    ProjectContext,
+    ProjectInfo,
+    RunAction,
+    UsageGroupBy,
+)
 from arr.service.gui import format as fmt
+from arr.service.gui.components.base import esc
 from arr.service.gui.pages.neuer_run import (
     NeuerRunPage,
     parse_duration,
     parse_money,
     task_has_content,
 )
+from arr.service.gui.pages.projekte import ProjektePage
 from arr.service.mock_api import (
     R_EXPLORE,
     R_LEMMA,
@@ -62,6 +71,22 @@ async def see(user: User, text: str, retries: int = 40) -> str:
             return html
         await asyncio.sleep(0.05)
     raise AssertionError(f"„{text}“ not on the page:\n{html[:3000]}")
+
+
+async def see_project(user: User, name: str, *texts: str, retries: int = 100) -> str:
+    """Wait until the detail of project `name` stands, with `texts` on the page; return the HTML.
+
+    The list on the left shows a project's name, title and first failing check before the
+    detail is built (after `list_runs` and the probe of the CLAUDE.md): a wait on such a text
+    alone returns too early on a slow machine. The title of the detail is the marker."""
+    title = f'id="project-title" tabindex="-1">{esc(name)}</h2>'
+    html = ""
+    for _ in range(retries):
+        html = page_html(user)
+        if title in html and all(text in html for text in texts):
+            return html
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"detail of „{name}“ with {texts} not on the page:\n{html[:3000]}")
 
 
 @pytest.fixture
@@ -439,7 +464,7 @@ def test_parsers_of_the_new_run_form() -> None:
 async def test_projects_list_detail_repair_and_new(api: MockApi) -> None:
     async with gui_user(api) as user:
         await user.open("/projekte/primzahl-luecken")
-        html = await see(user, ".mcp.json fehlt")
+        html = await see_project(user, "primzahl-luecken", ".mcp.json fehlt")
         assert "unvollständig" in html and "Mit Claude Code arbeiten" in html
         user.find(marker="repair").click()
         await see(user, "„primzahl-luecken“ repariert.")
@@ -453,6 +478,32 @@ async def test_projects_list_detail_repair_and_new(api: MockApi) -> None:
         user.find(marker="form-confirm").click()
         await see(user, "Projekt „goldbach-schwach“ angelegt.")
         assert (await api.get_project("goldbach-schwach")).setup_ok
+
+
+async def test_see_project_waits_for_a_late_detail(
+    api: MockApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The list shows the failing check before the detail; the helper waits for the detail."""
+    gate = asyncio.Event()
+    probe = ProjektePage._probe
+
+    async def late(self: ProjektePage, project: ProjectInfo) -> ProjectContext | None:
+        await gate.wait()
+        return await probe(self, project)
+
+    monkeypatch.setattr(ProjektePage, "_probe", late)
+    async with gui_user(api) as user:
+        await user.open("/projekte/primzahl-luecken")
+        try:
+            early = await see(user, ".mcp.json fehlt")  # from the list on the left
+            assert 'id="project-title"' not in early and "Mit Claude Code arbeiten" not in early
+            waiting = asyncio.create_task(see_project(user, "primzahl-luecken", ".mcp.json fehlt"))
+            await asyncio.sleep(0.3)
+            assert not waiting.done()
+        finally:
+            gate.set()
+        html = await waiting
+        assert "unvollständig" in html and "Mit Claude Code arbeiten" in html
 
 
 async def test_projects_states() -> None:
