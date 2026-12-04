@@ -1,6 +1,6 @@
 # Security
 
-> Status: 2026-12-02 · Research prototype · Implemented and tested on macOS only · Details: [docs/security.md](docs/security.md)
+> Status: 2026-12-04 · Research prototype · Implemented and tested on macOS only · Details: [docs/security.md](docs/security.md)
 
 `arr` is a research prototype, not a hardened product. It runs AI agents on your own machine, with your own model subscriptions, and lets them execute code they write. Use it the way you would use any tool that runs model-generated code: on a machine and an account where a mistake is acceptable, with real runs supervised, and not as your only line of defence.
 
@@ -19,7 +19,7 @@ So `arr` assumes little about what an agent will do and puts its weight on seein
 
 ## Architecture in brief
 
-- **One machine, local only.** A local service with a web GUI, reachable only under a random local host name and with a token. Claude Code talks to it through `arr mcp`.
+- **One machine, local only.** A local service with a web GUI, reachable only under a random local host name and with a token. Your own agent, a local MCP agent such as Claude Code, talks to it through `arr mcp`.
 - **Runs.** A run is a group of agents (Claude Code CLI and Codex) working in phases. Each agent has its own work, temp and scratch folders inside the run; a group can also give named agents a shared folder on purpose.
 - **Sandbox.** Every shell command of an agent runs in the OS sandbox of its CLI (Seatbelt on macOS). It can write only inside the run, read only from an allowlist, and has no network unless a request is approved.
 - **Exchange.** Agents exchange work only through a chat server and submissions. `arr` checks what they hand in outside the sandbox and treats it as untrusted data. An action run can also be given files of its project and parts of earlier runs as inputs: `arr` copies them, and an earlier run is a source only once its secret scan is on record.
@@ -45,7 +45,7 @@ A limit in layers 1, 2 and 5 counts only when a test proves it with a counter-te
 - Only macOS is implemented. Other platforms are a design template, nothing more.
 - Without layer 7, agents run under your own account, inside the sandbox. On macOS a process can read the start environment of other processes of the same user. `arr` keeps its own secrets out of every environment, but it cannot protect secrets that other applications put there.
 - Background processes an agent starts can outlive its run.
-- Five known ways out are still open and three are accepted. One of them lies outside the sandbox: nothing in `arr` stops your own agent (Claude Code) from running a script that a research agent handed in. The full list, with what is closed and how it was tested, is in [docs/security.md §5.2](docs/security.md#52-known-ways-out).
+- Five known ways out are still open and three are accepted. One of them lies outside the sandbox: nothing in `arr` stops your own agent (a local MCP agent such as Claude Code) from running a script that a research agent handed in. The full list, with what is closed and how it was tested, is in [docs/security.md §5.2](docs/security.md#52-known-ways-out).
 - Closing the ways we know of proves nothing about the ones we do not. Every review so far has found new ones.
 
 **Therefore:** real runs stay supervised. Hard problems run unsupervised only once layer 7 exists.
