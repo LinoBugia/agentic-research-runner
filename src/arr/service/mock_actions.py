@@ -24,6 +24,7 @@ from arr.actions import (
     StartActions,
     check_description,
     check_name,
+    fill_params,
     new_action_text,
     read_action_text,
     start_action_text,
@@ -64,6 +65,7 @@ from arr.service.real_api.actions import (
     action_info,
     build_preview,
     check_limits,
+    param_values,
 )
 
 if TYPE_CHECKING:
@@ -101,13 +103,15 @@ Gib die Zusammenfassung ab: `## Gesichert`, `## Vermutet`, `## Nächster Schritt
 """,
     "ideen": """---
 name: ideen
-description: Fünf verschiedene Ansätze zu einer Frage vorschlagen
+description: Verschiedene Ansätze zu einer Frage vorschlagen
 submission: { format: list }
 inputs: []
 skills: []
 turns: 1
+params:
+  n: { default: 5, min: 1, max: 10, doc: Wie viele Ansätze der Agent vorschlägt. }
 ---
-Schlage fünf verschiedene Ansätze zur Frage im Zusatz vor. Je Ansatz ein Eintrag der Liste:
+Schlage {{n}} verschiedene Ansätze zur Frage im Zusatz vor. Je Ansatz ein Eintrag der Liste:
 ein Titel und drei bis fünf Sätze (Idee, erster konkreter Schritt, woran man nach kurzer
 Arbeit sieht, ob er trägt).
 """,
@@ -124,7 +128,7 @@ LaTeX-Datei `beweis.tex`. Jeder Schritt ist begründet; Rechnungen prüfst du mi
 `sympy-check`.
 
 Die Aussage für $n \\equiv 3 \\pmod{16}$ steht in den Notizen. Gib die Datei als Fassung von
-`beweis` ab.
+`beweis` ab. Lege den Schwerpunkt auf {{schwerpunkt}}.
 """,
     "bewerten": """---
 name: bewerten
@@ -630,8 +634,13 @@ def preview_action_start(api: "MockApi", request: ActionStartRequest) -> ActionS
             )
     _check_agent(api, request, issue)
     check_limits(request, issue)
+    draft = read_action_text(
+        request.action, api.state.action_texts.get(request.action, ""), _skill_sets(api)
+    )
+    values = param_values(draft.params if action is not None else (), request, issue)
     if issues or action is None:
         return ActionStartPreview(issues=issues)
+    action = action.model_copy(update={"task": fill_params(draft.task, values)})
     inputs = [
         PreviewInput(
             kind=item.kind,

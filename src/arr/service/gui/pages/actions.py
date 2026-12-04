@@ -27,6 +27,7 @@ from arr.service.gui.components.action_editor import ActionEditor
 from arr.service.gui.components.action_start import (
     ActionStartMask,
     kinds_text,
+    param_text,
     start_defaults,
     submission_text,
 )
@@ -36,6 +37,7 @@ from arr.service.gui.components.banner import empty_state_html
 from arr.service.gui.components.base import button, esc, icon, markdown_html, query_int, raw
 from arr.service.gui.components.form import Field
 from arr.service.gui.components.form_dialog import FormDialog
+from arr.service.gui.components.input_picker import shown
 from arr.service.gui.components.overlay import use_actions_css
 from arr.service.gui.components.page_state import (
     clean_href,
@@ -51,6 +53,22 @@ from arr.service.gui.texts import Status
 TABS = [("uebersicht", "Übersicht"), ("datei", "Datei")]
 CHECKED = Status("st-ok", "check", "geprüft")
 MAX_SHOWN = 500
+
+
+def params_html(action: ActionInfo) -> str:
+    """„Parameter“ of the overview (W4c-07): name, standard and `doc` per parameter, „keine“
+    without; everything from the file escaped."""
+    if not action.params:
+        return "keine"
+    items = []
+    for param in action.params:
+        standard = param_text(param)
+        about = f"Standard {standard}" if standard else "Pflichtfeld"
+        doc = f" – {shown(param.doc)}" if param.doc else ""
+        items.append(
+            f'<li><span class="mono">{{{{{esc(param.name)}}}}}</span> · {shown(about)}{doc}</li>'
+        )
+    return f'<ul class="plain small" data-mark="action-params">{"".join(items)}</ul>'
 
 
 def error_count(action: ActionInfo) -> int:
@@ -282,6 +300,7 @@ class ActionsPage:
             or "keine"
         )
         turns = "1 Turn" if action.turns == 1 else f"{action.turns} Turns"
+        params = params_html(action)
         with self.overview_box:
             raw(
                 '<dl class="kv act-kv" data-mark="action-overview">'
@@ -289,6 +308,7 @@ class ActionsPage:
                 f"<dt>Abgabe</dt><dd>{esc(submission_text(action.submission))}</dd>"
                 f"<dt>Eingabe-Arten</dt><dd>{tags or esc(kinds_text(action))}</dd>"
                 f"<dt>Skills</dt><dd>{skills}</dd>"
+                f"<dt>Parameter</dt><dd>{params}</dd>"
                 f"<dt>Turns ohne Abgabe</dt><dd>{esc(turns)}, dann fragt arr einmal nach</dd>"
                 "</dl>"
                 '<h3 style="margin-top:16px">Auftrag</h3>'

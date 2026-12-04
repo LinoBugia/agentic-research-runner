@@ -433,7 +433,7 @@ def run_data(
 _UNSAFE = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
 
-def _param_values(
+def param_values(
     params: Sequence[ActionParam], request: ActionStartRequest, issue: Any
 ) -> dict[str, str]:
     """The values of the action's parameters as they go into the task; each problem at the
@@ -661,7 +661,7 @@ class _StartArea:
                 "Wähle eines aus der Liste.",
             )
         check_limits(request, issue)
-        values = _param_values(draft.params if action is not None else (), request, issue)
+        values = param_values(draft.params if action is not None else (), request, issue)
         if issues or action is None or draft is None or file_text is None:
             return ActionStartPreview(issues=issues), None
         done = [r for r in records if r is not None]

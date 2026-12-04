@@ -29,11 +29,13 @@ from typing import Any
 
 from nicegui import background_tasks, ui
 
+from arr.actions import number_text
 from arr.models import Decider, Effort, Provider
 from arr.service.api_client import ApiClient
 from arr.service.api_models import (
     ActionInfo,
     ActionInput,
+    ActionParamInfo,
     ActionStartPreview,
     ActionStartRequest,
     ActionSubmission,
@@ -56,7 +58,13 @@ from arr.service.gui.components.action_words import (
 )
 from arr.service.gui.components.base import button, esc, markdown_html, raw, set_disabled
 from arr.service.gui.components.form import Field, checkbox
-from arr.service.gui.components.input_picker import InputPicker, shown, size_text, source_key
+from arr.service.gui.components.input_picker import (
+    InputPicker,
+    one_line,
+    shown,
+    size_text,
+    source_key,
+)
 from arr.service.gui.components.overlay import Overlay
 from arr.service.gui.pages.neuer_run import (
     MODELS,
@@ -229,6 +237,9 @@ class ActionStartMask:
             "budget_usd": money_text(defaults.budget_usd),
             "approval_timeout_s": duration_text(defaults.approval_timeout_s),
         }
+        for param in action.params:  # W4c-07: one text per parameter, the standard first
+            given = defaults.params.get(param.name)
+            self.texts[param_key(param.name)] = given if given is not None else param_text(param)
         self.preview = None
         self.preview_request = None
         self.started = None
@@ -269,6 +280,10 @@ class ActionStartMask:
         values = dict(self.req)
         values["name"] = self.texts["name"].strip()
         values["addition"] = self.texts["addition"]
+        if self.action is not None:
+            values["params"] = {
+                p.name: self.texts.get(param_key(p.name), "") for p in self.action.params
+            }
         parsed: dict[str, Any] = {
             "compact_at": _int(self.texts["compact_at"].strip().removesuffix("%").strip()),
             "wall_time_s": parse_duration(self.texts["wall_time_s"]),
@@ -483,6 +498,8 @@ class ActionStartMask:
                 )
                 self._error_slot("action")
             raw(self._from_action_html(action), tag="div")
+            if action.params:
+                self._params_block(action)
             with self._param("project"):
                 options = [(p.name, f"{p.name} · {p.title}") for p in self.projects]
                 if self.req["project"] not in [p.name for p in self.projects]:
@@ -519,6 +536,34 @@ class ActionStartMask:
                     "nur mit ihrem Auftrag.",
                     on_change=lambda v: self._text("addition", v),
                     on_commit=self._commit,
+                )
+
+    def _params_block(self, action: ActionInfo) -> None:
+        """„Parameter“ (W4c-07): one text field per `{{name}}` of the task, in task order,
+        with the standard filled in; a field without standard is required. Name, `doc` and
+        standard come from the file: escaped by `Field` (text and values)."""
+        with ui.element("div").classes("act-params").props('data-mark="params"'):
+            raw('<span class="act-label">Parameter</span>', tag="span")
+            raw(
+                '<span class="help">Werte für die Platzhalter im Auftrag; die Vorschau zeigt den '
+                "Auftrag mit eingesetzten Werten.</span>",
+                tag="span",
+            )
+            for param in action.params:
+                key = param_key(param.name)
+                standard = param_text(param) if not param.required else None
+                kind = "Zahl" if param.kind == "number" else "Text"
+                self.fields[key] = Field(
+                    param.name,
+                    name=key,
+                    value=self.texts[key],
+                    optional="Pflichtfeld" if param.required else kind.lower(),
+                    default=standard,
+                    help_text=one_line(param.doc) or f"{kind}{_bounds_text(param)}.",
+                    on_change=lambda v, k=key: self._text(k, v),
+                    on_commit=self._commit,
+                    attrs='autocomplete="off"'
+                    + (' aria-required="true"' if param.required else ""),
                 )
 
     def _from_action_html(self, action: ActionInfo) -> str:
@@ -1108,6 +1153,12 @@ class ActionStartMask:
             out.append(f"Entscheider: {DECIDER_WORD[Decider(req['decider'])]}")
         if self.texts["approval_timeout_s"].strip() != duration_text(std.approval_timeout_s):
             out.append(f"Frist {self.texts['approval_timeout_s'].strip()}")
+        for param in self.action.params if self.action else []:
+            if param.required:
+                continue
+            value = self.texts.get(param_key(param.name), "").strip()
+            if value and value != param_text(param):
+                out.append(f"{param.name} = {value}")
         return out
 
     def _std_text(self, key: str) -> str:
@@ -1164,6 +1215,13 @@ class ActionStartMask:
             ),
             ("Zusatz", "ja" if self.texts["addition"].strip() else "keiner"),
         ]
+        if action.params:
+            shown_values = [
+                f"{p.name} = "
+                + (self.texts.get(param_key(p.name), "").strip() or param_text(p) or "–")
+                for p in action.params
+            ]
+            lines.append(("Parameter", " · ".join(shown_values)))
         rows = "".join(f"<dt>{esc(k)}</dt><dd>{shown(v)}</dd>" for k, v in lines)
         devs = self._deviations()
         if devs:
@@ -1260,6 +1318,31 @@ class ActionStartMask:
             "arr.whenEl('#act-preview-h', (h) => { h.scrollIntoView({block: 'start'}); "
             "h.focus({preventScroll: true}); })"
         )
+
+
+def param_key(name: str) -> str:
+    """The key of a parameter in the mask: its field, its text and its problems
+    (`params.<name>`, as the plan names the field)."""
+    return f"params.{name}"
+
+
+def param_text(param: ActionParamInfo) -> str:
+    """The standard of a parameter as the field shows it („5“, not „5.0“); empty without."""
+    if param.default is None:
+        return ""
+    if isinstance(param.default, (int, float)) and not isinstance(param.default, bool):
+        return number_text(param.default)
+    return str(param.default)
+
+
+def _bounds_text(param: ActionParamInfo) -> str:
+    low = number_text(param.min) if param.min is not None else None
+    high = number_text(param.max) if param.max is not None else None
+    if low is not None and high is not None:
+        return f" von {low} bis {high}"
+    if low is not None:
+        return f" ab {low}"
+    return f" bis {high}" if high is not None else ""
 
 
 def dom_name(name: str) -> str:
