@@ -57,7 +57,7 @@ from arr.runs.prepare import PreparedAgent
 log = logging.getLogger(__name__)
 
 HINT_METHOD = "post_tool_use"
-CONTEXT_HEADING = "## Projektkontext"
+CONTEXT_HEADING = "## Kontext"
 TASK_HEADING = "## Auftrag"
 _NO_DECISION = "Keine Freigabe erhalten, arbeite ohne weiter oder frage im Chat nach."
 CLOSED = "Der Claude-Agent ist bereits beendet und startet nicht neu."

@@ -261,7 +261,7 @@ def test_a5_the_research_block_names_own_part_and_the_others(tmp_path: Path) -> 
     assert "Du bist `judge-1` (Rolle: `judge`)." in judge
     assert "- Dein Teil: fasst die Diskussion zusammen." in judge
     assert "`author` (Rolle: `author`)" in judge
-    assert "`judge-2` (Rolle: `judge`)" in judge
+    assert "  - `judge-2`\n" in judge  # no role set: none named (Sammlung N40)
     author = _research_block("r1", resolved, resolved.agents[0], WorkspaceMode.COPY)
     assert "judge-2" not in author, "an anonymous channel hides who is behind the alias"
     assert "`judge-1` (Rolle: `judge`; fasst die Diskussion zusammen)" in author

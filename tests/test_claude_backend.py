@@ -580,7 +580,7 @@ async def test_a9_context_in_first_prompt_and_after_compaction(setup: Setup) -> 
     queries = clients[0].queries
     context = (setup.run.run_dir / setup.agent().file.context_file).read_text()
     assert "Kontext-Marker-77" in context
-    assert queries[0].startswith("## Projektkontext") and "Kontext-Marker-77" in queries[0]
+    assert queries[0].startswith("## Kontext\n") and "Kontext-Marker-77" in queries[0]
     assert queries[0].endswith("## Auftrag\n\nAuftrag 1")
     assert "Kontext-Marker-77" in queries[1]  # resent after compact_boundary
     assert queries[2] == "Auftrag 3"
@@ -1147,7 +1147,7 @@ async def test_w4_03_reset_starts_a_new_cli_session_with_the_context_again(setup
     finally:
         await backend.close()
     assert len(clients) == 2, "a new client, so a new CLI session"
-    assert clients[1].queries[0].startswith("## Projektkontext")
+    assert clients[1].queries[0].startswith("## Kontext\n")
     assert clients[1].queries[0].endswith("Runde 2")
     assert clients[1].queries[1] == "Runde 2b"
     assert not any("Runde 1" in q for q in clients[1].queries)
