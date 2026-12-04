@@ -367,7 +367,7 @@ class ClaudeBackend:
             return path.read_text(encoding="utf-8")
         except OSError:
             log.warning(
-                "context.md von %s fehlt, der Turn läuft ohne Projektkontext", self.agent.id
+                "context.md von %s fehlt, der Turn läuft ohne den Block „Kontext“", self.agent.id
             )
             return ""
 

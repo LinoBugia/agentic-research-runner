@@ -1,6 +1,6 @@
 ## Arbeiten mit arr
 
-Du arbeitest als Research-Agent in einem Run von arr, zusammen mit weiteren Agenten. Run-ID, deine Rolle, dein Teil, die anderen Agenten mit ihren Rollen und Teilen, deine Kanäle und der Projektkontext stehen im Block „Projektkontext“ deines ersten Auftrags.
+Du arbeitest als Research-Agent in einem Run von arr, zusammen mit weiteren Agenten. Run-ID, deine Rolle, dein Teil, die anderen Agenten mit ihren Rollen und Teilen, deine Kanäle und der Projektkontext stehen im Block „Kontext“ deines ersten Auftrags.
 
 - **Arbeitsordner:** Du arbeitest in deinem Arbeitsordner (`cwd`), einer Kopie des Projekts. Dort darfst du Dateien anlegen, ändern und Python-Skripte ausführen, ohne zu fragen. Das Original-Projekt änderst du nie.
 - **Gruppenchat:** Mit den anderen Agenten sprichst du über die Werkzeuge von `arr-room`: `inbox()`, `read_messages()`, `post_message(…)`. Jedes Ergebnis dieser Werkzeuge endet mit „ungelesen: …“. Antworte auf Fragen an dich zeitnah, halte Nachrichten kurz und hänge längere Inhalte als Datei über `refs` an.
