@@ -874,19 +874,19 @@ def tree_digest(files: dict[str, bytes]) -> str:
 CURRENT_DIGESTS: dict[str, tuple[str, str]] = {
     ARR_SKILL: ("c82f909", "ef12554041a5820b4665cf46c5b70e9c7d7035175f432bf2276a371c3d2557f7"),
     "exploration": (
-        "25eeb52",
-        "b7f69ed596b701188bc34a9c8f2e2148843f03cebf9703a67c161b30c65e4d15",
+        "2218a7f",
+        "87bbd340e423b1dbd37a52cbfe3cc5b95c8f1f22453ef5fa3bb29c83ce8be270",
     ),
     "latex-writeup": (
         "81cb75e",
         "44dcbbcbe1a996f725eb9651dd08fc636317eb1d2db965349471d73f957d1f36",
     ),
-    "proof": ("a3da52c", "64fa3add21db893a9b036f1bd551c4c65c817adc1beabcdf1de2aa5b2439c7af"),
+    "proof": ("2218a7f", "524ce6af2cef4733d9b9ad0abc4b569ba9da4a9fdbb3462b4aafc00925fa7137"),
     "proof-review": (
-        "25eeb52",
-        "9bf889c9ed0160186c33f9c708a461da2bbe4aa0cfa60d903e3f980f3dcf31b8",
+        "2218a7f",
+        "25072083526386d1719f5d7aa26a4d0f21bec371a9a96c09a09d9f7070c43415",
     ),
-    "roundtable": ("a3da52c", "d30453152f47d9dafc6937a9710ddcd7aea61a861cfdbefbff599f303c21cd2f"),
+    "roundtable": ("2218a7f", "6a4c4ac1d54e3bc61b0bdc67c7e1bbbc202f8fdbc7c4e1c49ab940d5a0b64e23"),
     "sympy-check": (
         "1fccb85",
         "324a9f2a829f7c2d99a48935685fcd14fb70d67107713f07a8c2a8d396c1a342",
@@ -905,23 +905,27 @@ EARLIER_DIGESTS: dict[str, tuple[tuple[str, str], ...]] = {
         ("81cb75e", "1e75c86906f2aa5df9ad048ec99061b7277e4adaf00e243bad6cbc00fb093fbc"),
         ("fe2b0aa", "3e2b880fe8767073315bd617b94bf0d8b1ecbc5caa0352622756210ccb5772c1"),
         ("5676589", "f764620e80d26be632aebf15d200c6969166b8332962b62c1185db79a4a49c25"),
+        ("25eeb52", "b7f69ed596b701188bc34a9c8f2e2148843f03cebf9703a67c161b30c65e4d15"),
     ),
     "latex-writeup": (),
     "proof": (
         ("81cb75e", "fdff9f91315ee4bf859a0430734b3ca57b6c69cb44db2b1cd57852d5e141c634"),
         ("fe2b0aa", "e119ffc82f7c1a0d1e573b81fc91897f6faccbb9a73fab67aa6cc779e4a7d006"),
         ("5676589", "f4e5a3693120877bd34f5f693aa71dc6862680cff7bb795cf5860aa77a4110d4"),
+        ("a3da52c", "64fa3add21db893a9b036f1bd551c4c65c817adc1beabcdf1de2aa5b2439c7af"),
     ),
     "proof-review": (
         ("81cb75e", "16d762f430ac361593eea3d330b18f02297ddc3c5c2639a0e0712ac823647a23"),
         ("fe2b0aa", "bd11f3df4eac44d744a92dbb084c918c9cbb4e8fdb2ac9ffcdd9f52402477866"),
         ("5676589", "c2f3f09a0f31bddee83a3ee35b2c949393ffcbf4c0849caebfc146c9286a5cd0"),
         ("f12039f", "844329d6889123651a9ea400a1a523162695ff3fb6fd1842be0c7ea7fbf09891"),
+        ("25eeb52", "9bf889c9ed0160186c33f9c708a461da2bbe4aa0cfa60d903e3f980f3dcf31b8"),
     ),
     "roundtable": (
         ("81cb75e", "b9c0ebd140a928e733c69d5108cfd3d0aa7dda597106023b538ced2ab2d2d772"),
         ("fe2b0aa", "b2ada940d002bea12fa8443587a395bbe9225012bb4781ec9e704bbc776977d1"),
         ("5676589", "b9584cdb638802d17c1395cb3bdde4890d925f02201f242f87327401a9e9a387"),
+        ("a3da52c", "d30453152f47d9dafc6937a9710ddcd7aea61a861cfdbefbff599f303c21cd2f"),
     ),
     "sympy-check": (
         ("81cb75e", "9f1d68ac74189e3923a4b0b2f6e769ea2e55cc1646a96cc4bc7b68a9ccb949bc"),

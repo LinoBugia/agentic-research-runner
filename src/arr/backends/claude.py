@@ -57,7 +57,7 @@ from arr.runs.prepare import PreparedAgent
 log = logging.getLogger(__name__)
 
 HINT_METHOD = "post_tool_use"
-CONTEXT_HEADING = "## Projektkontext"
+CONTEXT_HEADING = "## Kontext"
 TASK_HEADING = "## Auftrag"
 _NO_DECISION = "Keine Freigabe erhalten, arbeite ohne weiter oder frage im Chat nach."
 CLOSED = "Der Claude-Agent ist bereits beendet und startet nicht neu."
@@ -367,7 +367,7 @@ class ClaudeBackend:
             return path.read_text(encoding="utf-8")
         except OSError:
             log.warning(
-                "context.md von %s fehlt, der Turn läuft ohne Projektkontext", self.agent.id
+                "context.md von %s fehlt, der Turn läuft ohne den Block „Kontext“", self.agent.id
             )
             return ""
 

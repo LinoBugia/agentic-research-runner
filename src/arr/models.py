@@ -1382,6 +1382,12 @@ class ActionRun(StrictModel):
     addition: Annotated[str, Field(max_length=ACTION_ADDITION_CHARS)] = ""
     inputs: list[ActionSource] = Field(default_factory=list, max_length=ACTION_INPUTS)
     project_knowledge: bool = False
+    params: dict[
+        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")],
+        Annotated[str, Field(max_length=2000)],
+    ] = Field(default_factory=dict, max_length=20)
+    """The values of the action's parameters as put into the task (W4c-07); `file` keeps the
+    placeholders."""
 
     @field_validator("file")
     @classmethod

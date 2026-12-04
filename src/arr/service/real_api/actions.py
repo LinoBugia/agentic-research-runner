@@ -20,8 +20,10 @@ import contextlib
 import errno
 import hashlib
 import os
+import re
 import secrets
 import stat
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -29,15 +31,19 @@ from typing import Any
 from arr.actions import (
     ACTIONS_DIR,
     MAX_ACTION_BYTES,
+    PARAM_NAME_RE,
     SUFFIX,
     ActionDraft,
     ActionFileError,
+    ActionParam,
     check_description,
     check_name,
+    check_param_value,
     create_new_file,
     decode_action,
     discover_actions,
     entry_named,
+    fill_params,
     install_start_actions,
     new_action_text,
     open_actions_dir,
@@ -71,6 +77,7 @@ from arr.service.api_models import (
     ActionInfo,
     ActionInput,
     ActionIssue,
+    ActionParamInfo,
     ActionStartPreview,
     ActionStartRequest,
     ActionSubmission,
@@ -115,6 +122,18 @@ def action_info(draft: ActionDraft) -> ActionInfo:
         turns=draft.turns,
         task=draft.task,
         skills_unusable=list(draft.skills_unusable),
+        params=[
+            ActionParamInfo(
+                name=p.name,
+                kind="number" if p.number else "text",
+                default=p.default,
+                min=p.min,
+                max=p.max,
+                doc=p.doc,
+                required=p.required,
+            )
+            for p in draft.params
+        ],
         issues=[
             ActionIssue(
                 line=p.line,
@@ -348,10 +367,13 @@ def run_data(
     action: ActionInfo,
     file_text: str,
     records: list[InputRecord],
+    params: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """The run of an action start as `RunInput` data: a phases run with the agent `solver`
     and one phase named after the action (`solo`, its submission and turns); the task of the
-    run is the action's assignment with the addition and the inputs (Z8)."""
+    run is the action's assignment with the addition and the inputs (Z8). `action.task` is
+    the task with the values of `params` in (W4c-07); the run keeps the values and the
+    unchanged file."""
     agent: dict[str, Any] = {
         "id": SOLO_AGENT,
         "provider": request.provider.value,
@@ -403,8 +425,38 @@ def run_data(
             "addition": request.addition.strip(),
             "inputs": [source_of(item) for item in request.inputs],
             "project_knowledge": request.project_knowledge,
+            "params": dict(params or {}),
         },
     }
+
+
+_UNSAFE = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def param_values(
+    params: Sequence[ActionParam], request: ActionStartRequest, issue: Any
+) -> dict[str, str]:
+    """The values of the action's parameters as they go into the task; each problem at the
+    field `params.<name>`. A name the action does not have (its file changed since the mask
+    opened) is a problem, never left out silently."""
+    known = {p.name for p in params}
+    for name in request.params:
+        if name not in known:
+            named = PARAM_NAME_RE.fullmatch(name) is not None
+            shown = name if named else _UNSAFE.sub("�", name)[:40]
+            issue(
+                f"params.{name}" if named else "params",
+                f"Den Parameter „{shown}“ hat die Action nicht (mehr). Schließ die Maske und "
+                "öffne sie neu.",
+            )
+    values: dict[str, str] = {}
+    for param in params:
+        value, problem = check_param_value(param, request.params.get(param.name, ""))
+        if problem is not None:
+            issue(f"params.{param.name}", problem)
+        elif value is not None:
+            values[param.name] = value
+    return values
 
 
 def source_of(item: ActionInput) -> dict[str, Any]:
@@ -609,14 +661,16 @@ class _StartArea:
                 "Wähle eines aus der Liste.",
             )
         check_limits(request, issue)
+        values = param_values(draft.params if action is not None else (), request, issue)
         if issues or action is None or draft is None or file_text is None:
             return ActionStartPreview(issues=issues), None
         done = [r for r in records if r is not None]
-        info = action_info(draft)
-        _check_size(info, request, done, issue)
+        # the task with the values in: size check, preview and run all see this text
+        info = action_info(draft).model_copy(update={"task": fill_params(draft.task, values)})
+        _check_size(info, draft.task, request, done, issue)
         if issues:
             return ActionStartPreview(issues=issues), None
-        data = run_data(request, info, file_text, done)
+        data = run_data(request, info, file_text, done, values)
         try:
             launch = self.runs._plan(data, form=True)
         except ConfigError as exc:
@@ -677,17 +731,32 @@ def _sources_of(items: list[ActionInput]) -> tuple[list[ActionSource], list[int]
 
 
 def _check_size(
-    action: ActionInfo, request: ActionStartRequest, records: list[InputRecord], issue: Any
+    action: ActionInfo,
+    unfilled: str,
+    request: ActionStartRequest,
+    records: list[InputRecord],
+    issue: Any,
 ) -> None:
-    """The assignment (task, addition, inputs) must fit the runner's limit for a task
-    (`MAX_TASK_BYTES`, W4c-04.1): at the addition when only it breaks the limit."""
+    """The assignment (task with the values in, addition, inputs) must fit the runner's limit
+    for a task (`MAX_TASK_BYTES`, W4c-04.1): at the addition when only it breaks the limit, at
+    `params` when only the values do (`unfilled` is the task with its placeholders)."""
     limit = MAX_TASK_BYTES
-    if len(assignment_text(action.task, request.addition, records).encode("utf-8")) <= limit:
+
+    def fits(task: str, addition: str) -> bool:
+        return len(assignment_text(task, addition, records).encode("utf-8")) <= limit
+
+    if fits(action.task, request.addition):
         return
-    if len(assignment_text(action.task, "", records).encode("utf-8")) <= limit:
+    if fits(action.task, ""):
         issue(
             "addition",
             f"Mit diesem Zusatz wird der Auftrag größer als {limit // 1024} KB. Kürze den Zusatz.",
+        )
+        return
+    if fits(unfilled, ""):
+        issue(
+            "params",
+            f"Mit diesen Werten wird der Auftrag größer als {limit // 1024} KB. Kürze die Werte.",
         )
         return
     issue(

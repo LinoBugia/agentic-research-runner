@@ -2849,6 +2849,20 @@ class ActionIssue(ApiModel):
     field: str | None = None
 
 
+class ActionParamInfo(ApiModel):
+    """A parameter of an action (`{{name}}` in its task, Auftrag W4c-07): a number or a text,
+    with its standard (None: the start needs a value), bounds and a sentence for you. Name,
+    `default` and `doc` come from a file: show them escaped only."""
+
+    name: str
+    kind: Literal["number", "text"] = "text"
+    default: str | int | float | None = None
+    min: int | float | None = None
+    max: int | float | None = None
+    doc: str = ""
+    required: bool = True
+
+
 class ActionInfo(ApiModel):
     """An action of the library: task, submission and input kinds; skills only by name
     (research-docs/11 §3.1). `description` is for you, not for the agent. Fields that the
@@ -2863,6 +2877,9 @@ class ActionInfo(ApiModel):
     task: str = ""
     skills_unusable: list[str] = Field(
         default_factory=list, description="Skills of `skills` that are missing or broken"
+    )
+    params: list[ActionParamInfo] = Field(
+        default_factory=list, description="The parameters, in the order of the task"
     )
     issues: list[ActionIssue] = Field(default_factory=list)
     valid: bool = True
@@ -2966,6 +2983,10 @@ class ActionStartRequest(ApiModel):
     budget_usd: float = 20.0
     decider: Decider = Decider.GATEKEEPER_THEN_USER
     approval_timeout_s: int = 1200
+    params: dict[str, str] = Field(
+        default_factory=dict,
+        description="Values of the action's parameters as typed (empty: the standard)",
+    )
 
 
 class PreviewInput(ApiModel):

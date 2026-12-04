@@ -505,8 +505,10 @@ class _RunLog:
 # --------------------------------------------------------------------------------------------
 
 
-def _role_label(agent: AgentConfig) -> str:
-    return Path(agent.role).stem if agent.role else agent.base_id
+def _role_label(agent: AgentConfig) -> str | None:
+    """The role an agent was given, None without one: arr never names the agent's ID as its
+    role (Sammlung N40)."""
+    return Path(agent.role).stem if agent.role else None
 
 
 def _parts(resolved: ResolvedRun, agent_id: str) -> list[str]:
@@ -539,9 +541,10 @@ def _team_items(resolved: ResolvedRun, agent: AgentConfig) -> list[str]:
     if others:
         items.append("- Die anderen Agenten:")
         for other in others:
-            part = _parts(resolved, other.id)
-            extra = f"; {'; '.join(part)}" if part else ""
-            items.append(f"  - `{other.id}` (Rolle: `{_role_label(other)}`{extra})")
+            role = _role_label(other)
+            about = ([f"Rolle: `{role}`"] if role else []) + _parts(resolved, other.id)
+            extra = f" ({'; '.join(about)})" if about else ""
+            items.append(f"  - `{other.id}`{extra}")
     if hidden - {agent.id}:
         items.append(
             "- In anonymen Kanälen kennst du die anderen nur als „Mitglied A/B/…“, sie dich auch."
@@ -570,7 +573,8 @@ def _research_block(
     replace the line on the folder."""
     items = [f"- Run: `{run_id}`"]
     if agent is not None:
-        items.append(f"- Du bist `{agent.id}` (Rolle: `{_role_label(agent)}`).")
+        role = _role_label(agent)
+        items.append(f"- Du bist `{agent.id}`" + (f" (Rolle: `{role}`)." if role else "."))
         items += _team_items(resolved, agent)
     else:
         items.append(
@@ -600,7 +604,7 @@ def _research_block(
             for name in agent.channels:
                 purpose = purposes.get(name)
                 items.append(f"  - `{name}`" + (f": {purpose}" if purpose else ""))
-        else:
+        elif action is None:  # an action run has no group chats to speak of
             items.append("- Du bist in keinem Gruppenchat.")
     items.append(
         "- Ergebnisse gibst du mit `submit` ab. Dateien in diesem Ordner sind "

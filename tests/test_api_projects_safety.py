@@ -380,9 +380,9 @@ async def test_a_link_that_stays_inside_the_project_is_still_allowed(
 
 
 async def test_a_folder_name_arr_does_not_take_names_the_action(wf: Path, api: RealApi) -> None:
-    (wf / "projects" / "Zahlentheorie").mkdir()
+    (wf / "projects" / "Zahlen.theorie").mkdir()
     with pytest.raises(ApiException) as caught:
-        await api.get_project_context("Zahlentheorie")
+        await api.get_project_context("Zahlen.theorie")
     assert "Benenne den Ordner unter projects/ um" in caught.value.error.message
 
 

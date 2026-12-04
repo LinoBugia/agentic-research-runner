@@ -294,7 +294,10 @@ async def test_the_sample_service_starts_a_sample_run_or_names_the_problems() ->
     from arr.service.mock_api import MockApi
 
     api = MockApi()
-    actions = [a for a in await api.list_actions() if a.valid]
+    # a sample action that needs no parameter value (W4c-07: `beweis-schreiben` needs one)
+    actions = [
+        a for a in await api.list_actions() if a.valid and not any(p.required for p in a.params)
+    ]
     projects = await api.list_projects()
     req = ActionStartRequest(
         action=actions[0].name,

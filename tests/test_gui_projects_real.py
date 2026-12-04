@@ -149,11 +149,11 @@ def test_block_text_comes_from_the_template() -> None:
 
 
 async def test_a_folder_name_arr_does_not_take_locks_the_parts_with_a_sentence(wf: Path) -> None:
-    (wf / "projects" / "Zahlentheorie").mkdir()
+    (wf / "projects" / "Zahlen.theorie").mkdir()
     async with real_user(wf) as (user, _api):
-        for url in ("/projekte/Zahlentheorie", "/projekte/Zahlentheorie?ansicht=claude-md"):
+        for url in ("/projekte/Zahlen.theorie", "/projekte/Zahlen.theorie?ansicht=claude-md"):
             await user.open(url)
-            html = await see(user, "Den Ordnernamen „Zahlentheorie“ nimmt arr nicht")
+            html = await see(user, "Den Ordnernamen „Zahlen.theorie“ nimmt arr nicht")
             assert "Benenne den Ordner unter projects/ um" in html and "ctx-panel" not in html
             for marker in ("open-vscode", "open-finder"):
                 props = element_props(user, marker)
