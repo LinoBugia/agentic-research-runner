@@ -1,6 +1,6 @@
 # Security
 
-> Status: 2026-11-27 · Research prototype · Implemented and tested on macOS only · Details: [docs/security.md](docs/security.md)
+> Status: 2026-12-02 · Research prototype · Implemented and tested on macOS only · Details: [docs/security.md](docs/security.md)
 
 `arr` is a research prototype, not a hardened product. It runs AI agents on your own machine, with your own model subscriptions, and lets them execute code they write. Use it the way you would use any tool that runs model-generated code: on a machine and an account where a mistake is acceptable, with real runs supervised, and not as your only line of defence.
 
@@ -22,7 +22,7 @@ So `arr` assumes little about what an agent will do and puts its weight on seein
 - **One machine, local only.** A local service with a web GUI, reachable only under a random local host name and with a token. Claude Code talks to it through `arr mcp`.
 - **Runs.** A run is a group of agents (Claude Code CLI and Codex) working in phases. Each agent has its own work, temp and scratch folders inside the run; a group can also give named agents a shared folder on purpose.
 - **Sandbox.** Every shell command of an agent runs in the OS sandbox of its CLI (Seatbelt on macOS). It can write only inside the run, read only from an allowlist, and has no network unless a request is approved.
-- **Exchange.** Agents exchange work only through a chat server and submissions. `arr` checks what they hand in outside the sandbox and treats it as untrusted data.
+- **Exchange.** Agents exchange work only through a chat server and submissions. `arr` checks what they hand in outside the sandbox and treats it as untrusted data. An action run can also be given files of its project and parts of earlier runs as inputs: `arr` copies them, and an earlier run is a source only once its secret scan is on record.
 - **Logins.** Credentials stay in the macOS keychain or the providers' own logins. A small start program outside the agents' reach passes them to the model client. They are never placed in the agent's environment or files.
 
 ## Safety layers
