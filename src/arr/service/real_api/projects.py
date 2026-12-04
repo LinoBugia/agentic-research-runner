@@ -69,11 +69,14 @@ from arr.workfolder import (
 )
 
 CLAUDE = "CLAUDE.md"
-NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-"""Project names arr accepts here: no `/`, `..`, leading `-` or control characters."""
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+"""Names of existing project folders arr accepts here (always with `fullmatch`): letters of
+either case (Entscheidung 27), digits, `-` and `_`; no `/`, `.`, leading `-` or control
+characters. New projects keep the stricter `api_models.SLUG`."""
 NAME_HINT = (
     "Den Ordnernamen „{name}“ nimmt arr nicht. Benenne den Ordner unter projects/ um: nur "
-    "Kleinbuchstaben, Ziffern, - und _, höchstens 64 Zeichen."
+    "Buchstaben ohne Umlaute, Ziffern, - und _, am Anfang ein Buchstabe oder eine Ziffer, "
+    "höchstens 64 Zeichen."
 )
 OPEN_TIMEOUT_S = 15.0
 
@@ -271,12 +274,19 @@ class ProjectsArea:
     # -- the folder, always from arr -----------------------------------------------------------
 
     def folder(self, name: str) -> Path:
-        """The project folder for `name`: a checked name, an existing directory below
-        `projects/` of the workfolder. Never a path from the request."""
+        """The project folder for `name`: a checked name that is, character for character, an
+        entry of `projects/` of the workfolder and a directory. Never a path from the request;
+        on a file system that ignores case, `demo-a` never opens `Demo-A` under a second
+        name."""
         if not isinstance(name, str) or not NAME.fullmatch(name):
             raise _invalid(NAME_HINT.format(name=name), "name")
-        folder = self.state.workfolder / "projects" / name
-        if not folder.is_dir():
+        projects = self.state.workfolder / "projects"
+        try:
+            exact = name in os.listdir(projects)
+        except OSError:
+            exact = False
+        folder = projects / name
+        if not exact or not folder.is_dir():
             raise not_found("Projekt", name)
         return folder.absolute()
 

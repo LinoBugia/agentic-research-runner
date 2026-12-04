@@ -352,14 +352,15 @@ async def test_open_uses_the_exact_argument_list_and_the_folder_of_arr(
         ["/usr/bin/open", "-R", folder],
     ]
     assert vscode.opened and finder.opened and os.path.isabs(vscode.path)
-    for bad in ("a/b", "..", "../demo", "-demo", "demo\x07", "demo\n", "", "Demo", " demo"):
+    for bad in ("a/b", "..", "../demo", "-demo", "demo\x07", "demo\n", "", " demo"):
         for call in (api.open_project_in_vscode, api.open_project_folder):
             with pytest.raises(ApiException) as caught:
                 await call(bad)
             assert caught.value.error.code is ErrorCode.INVALID, bad
-    with pytest.raises(ApiException) as unknown:
-        await api.open_project_folder("gibt-es-nicht")
-    assert unknown.value.error.code is ErrorCode.NOT_FOUND
+    for unknown_name in ("gibt-es-nicht", "Demo"):  # capitals are a name, „Demo“ no entry
+        with pytest.raises(ApiException) as unknown:
+            await api.open_project_folder(unknown_name)
+        assert unknown.value.error.code is ErrorCode.NOT_FOUND
     assert len(calls) == 2
 
 

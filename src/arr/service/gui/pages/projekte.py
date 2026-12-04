@@ -51,14 +51,18 @@ from arr.service.gui.layout import Frame
 from arr.service.gui.texts import Status
 
 SLUG = re.compile(API_SLUG)
+"""Names of new projects (the form „Neues Projekt“, setting up a folder)."""
+EXISTING = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+"""Names of existing project folders the page opens (`fullmatch`; Entscheidung 27), as the
+service (`real_api.projects.NAME`)."""
 NEW_FILES = "CLAUDE.md (mit arr-Block), AGENTS.md, .mcp.json, Skill-Links, project.yaml und die "
 NEW_FILES += "Ordner notes/, tex/, code/, results/"
 OK = Status("st-ok", "check", "eingerichtet")
 INCOMPLETE = Status("st-warn", "warning", "unvollständig")
 BAD_NAME = (
     "Den Ordnernamen „{name}“ nimmt arr nicht, deshalb sind CLAUDE.md, Skills und das Öffnen "
-    "gesperrt. Benenne den Ordner unter projects/ um: nur Kleinbuchstaben, Ziffern, - und _, "
-    "höchstens 64 Zeichen."
+    "gesperrt. Benenne den Ordner unter projects/ um: nur Buchstaben ohne Umlaute, Ziffern, - "
+    "und _, am Anfang ein Buchstabe oder eine Ziffer, höchstens 64 Zeichen."
 )
 VIEWS = {"claude-md": "CLAUDE.md", "skills": "Skills"}
 """Tabs of a project beside „Übersicht“ and „Runs“, `?ansicht=`."""
@@ -203,7 +207,7 @@ class ProjektePage:
         missing = any(c.key == "folder" and not c.ok for c in project.checks)
         locked = "Der Ordner fehlt. Suche ihn zuerst mit „Ordner suchen“."
         # a folder made by hand with a name arr does not take: the new parts are locked
-        bad_name = None if SLUG.match(project.name) else BAD_NAME.format(name=project.name)
+        bad_name = None if EXISTING.fullmatch(project.name) else BAD_NAME.format(name=project.name)
         context = None if missing or bad_name else await self._probe(project)
         with box, ui.element("div").classes("card"):
             with ui.element("div").classes("card-head"):
