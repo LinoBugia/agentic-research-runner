@@ -60,11 +60,15 @@ PARAM_DOC_MAX = 300
 PARAM_VALUE_MAX = 2000
 PARAM_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 """A parameter name (always with `fullmatch`)."""
-_SLOT = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
+# one quantifier only: `\s*` around a lazy group ran cubic on blanks after an open `{{`
+_SLOT = re.compile(r"\{\{([^{}]*)\}\}")
 """Double braces with what is between them (no braces inside)."""
 _ALMOST = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,40}")
-_NUMBER = re.compile(r"[+-]?(\d{1,15}(\.\d{0,15})?|\.\d{1,15})([eE][+-]?\d{1,3})?")
-_WHOLE = re.compile(r"[+-]?\d{1,15}")
+# [0-9], not \d: `\d` also takes Arabic-Indic and full-width digits
+_NUMBER = re.compile(r"[+-]?([0-9]{1,15}(\.[0-9]{0,15})?|\.[0-9]{1,15})([eE][+-]?[0-9]{1,3})?")
+_WHOLE = re.compile(r"[+-]?[0-9]{1,15}")
+NUMBER_MAX = 10**15  # a number of a parameter is at most this large (amount)
+_LONG_DIGITS = re.compile(r"[0-9]{4000,}")
 SUBMISSION_KEYS = ("format", "name", "choices")
 FORMATS = tuple(BUILTIN)
 """text, artifact, review, rating, list, decision"""
@@ -406,6 +410,13 @@ def _load_head(head: str, problems: _Problems) -> Any:
         data = YAML(typ="rt").load(head)
     except RecursionError:
         data, nested = None, True
+    except ValueError:  # an integer past Python's limit of digits (about 4300)
+        found = _LONG_DIGITS.search(head)
+        problems.add(
+            head.count("\n", 0, found.start()) + 2 if found else 2,
+            "Der Kopf ist kein gültiges YAML: Eine Zahl hat zu viele Ziffern. Kürze sie.",
+        )
+        return None
     except YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         line = mark.line + 2 if mark is not None else 2
@@ -514,9 +525,11 @@ def _slots(task: str, first_line: int, problems: _Problems) -> dict[str, int]:
     hints for the flow spelling and for a word that is almost a name; a problem past
     `MAX_PARAMS`."""
     names: dict[str, int] = {}
+    where, seen = first_line, 0
     for found in _SLOT.finditer(task):
-        inner = found.group(1)
-        where = first_line + task.count("\n", 0, found.start())
+        inner = found.group(1).strip()
+        where += task.count("\n", seen, found.start())  # counted once over the task, not per slot
+        seen = found.start()
         if PARAM_NAME_RE.fullmatch(inner):
             if inner in names:
                 continue
@@ -637,6 +650,15 @@ def _check_param(name: str, spec: Any, line: int, problems: _Problems) -> Action
             "params",
         )
         ok = False
+    for key, value in (("default", default), ("min", low), ("max", high)):
+        if ok and _number(value) and _huge(value):
+            problems.add(
+                _key_line(spec, key, line),
+                f"„{key}“ von „{name}“ muss eine Zahl bis {_MAX_WORD} sein (ohne .nan und "
+                ".inf). Wähle eine kleinere Zahl.",
+                "params",
+            )
+            ok = False
     if not ok:
         return None
     number = _number(default) or low is not None or high is not None
@@ -684,13 +706,23 @@ def _check_param(name: str, spec: Any, line: int, problems: _Problems) -> Action
 
 def _text_problem(value: str) -> str | None:
     """Why a text value is no parameter value (German, with what to do), None if it is one."""
-    if "\n" in value or "\r" in value:
+    if "".join(value.splitlines()) != value:  # also U+2028, U+2029, U+0085 (task.md breaks there)
         return "Ein Wert hat nur eine Zeile. Nimm die Zeilenumbrüche heraus."
     if len(value) > PARAM_VALUE_MAX:
         return f"Ein Wert hat höchstens {PARAM_VALUE_MAX} Zeichen. Kürze ihn."
     if _CONTROL.search(value) or "\t" in value or _BIDI.search(value):
         return "Der Wert enthält Steuer- oder Richtungszeichen. Nimm sie heraus."
     return None
+
+
+_MAX_WORD = "10^15"
+
+
+def _huge(value: int | float) -> bool:
+    """Not finite, or larger in amount than `NUMBER_MAX` (no float for a huge int)."""
+    if isinstance(value, int):
+        return abs(value) > NUMBER_MAX
+    return not math.isfinite(value) or abs(value) > NUMBER_MAX
 
 
 def number_text(value: int | float) -> str:
@@ -717,6 +749,8 @@ def check_param_value(param: ActionParam, raw: str) -> tuple[str | None, str | N
     value: int | float = int(spelled) if _WHOLE.fullmatch(spelled) else float(spelled)
     if not math.isfinite(value):
         return None, f"„{param.name}“ ist eine Zahl. Gib eine Zahl ein, z. B. {_example(param)}."
+    if _huge(value):
+        return None, f"„{param.name}“ ist höchstens {_MAX_WORD} groß. Gib eine kleinere Zahl ein."
     if param.whole and not float(value).is_integer():
         return None, f"„{param.name}“ ist eine ganze Zahl. Gib z. B. {_example(param)} ein."
     if (param.min is not None and value < param.min) or (
@@ -748,7 +782,7 @@ def fill_params(task: str, values: dict[str, str]) -> str:
     the task changes (never the addition or the list of inputs, which callers add after)."""
 
     def put(found: re.Match[str]) -> str:
-        inner = found.group(1)
+        inner = found.group(1).strip()
         if PARAM_NAME_RE.fullmatch(inner) and inner in values:
             return values[inner]
         return found.group(0)

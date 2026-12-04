@@ -2,16 +2,23 @@
 task, `params:` in the head, the check of a value and putting the values in. No service.
 """
 
+import time
+from pathlib import Path
+
 import pytest
 
 from arr.actions import (
+    ACTIONS_DIR,
     MAX_PARAMS,
     ActionParam,
     SkillSets,
     check_param_value,
+    discover_actions,
     fill_params,
     read_action_text,
 )
+from arr.skills import discover_skills
+from arr.workfolder import init_workfolder
 
 
 def file(task: str, params: str = "") -> str:
@@ -87,6 +94,18 @@ def test_params_in_the_head_give_kind_default_bounds_and_doc() -> None:
         ("params:\n  n: { default: 0, min: 1 }\n", "nicht zwischen min und max"),
         ("params:\n  n: { default: fünf, max: 10 }\n", "Standard eine Zahl"),
         ("params:\n  n: { doc: " + "x" * 301 + " }\n", "höchstens 300 Zeichen"),
+        # the text standard follows the rules of a value
+        ('params:\n  n: { default: "a\\x01b" }\n', "Steuer- oder Richtungszeichen"),
+        ('params:\n  n: { default: "a\\u202eb" }\n', "Steuer- oder Richtungszeichen"),
+        ('params:\n  n: { default: "a\\u2028b" }\n', "nur eine Zeile"),
+        ('params:\n  n: { default: "a\\u2029b" }\n', "nur eine Zeile"),
+        ('params:\n  n: { default: "a\\u061cb" }\n', "Steuer- oder Richtungszeichen"),
+        # numbers of the head are finite and at most 10^15 in amount
+        *[
+            (f"params:\n  n: {{ {key}: {value} }}\n", "Zahl bis 10^15")
+            for key in ("default", "min", "max")
+            for value in (".nan", ".inf", "-.inf", "1.0e+16", "-10000000000000001")
+        ],
     ],
 )
 def test_each_rule_of_the_head_is_a_problem_at_its_line(params: str, word: str) -> None:
@@ -113,6 +132,47 @@ def test_at_most_twenty_parameters() -> None:
     assert ok.action is not None and len(ok.action.params) == MAX_PARAMS
 
 
+def test_a_name_of_33_letters_is_a_hint_and_32_a_parameter() -> None:
+    d = draft("{{" + "a" * 33 + "}} und {{" + "b" * 32 + "}}")
+    assert d.action is not None and [p.name for p in d.action.params] == ["b" * 32]
+    [(line, message)] = hints(d)
+    assert line == 6 and "kein Parameter" in message
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_blanks_after_an_open_slot_are_read_in_linear_time(closed: bool) -> None:
+    """The old pattern needed hours for this (cubic in the blanks); a generous bound."""
+    task = "{{" + " " * 250_000 + "n" + ("}}" if closed else "")
+    start = time.perf_counter()
+    d = draft(task)
+    out = fill_params(d.task, {"n": "5"})
+    assert time.perf_counter() - start < 5
+    assert d.action is not None
+    assert [p.name for p in d.action.params] == (["n"] if closed else [])
+    assert out == ("5" if closed else task)
+
+
+def test_a_number_past_the_limit_of_digits_is_a_problem_and_the_list_goes_on(
+    tmp_path: Path,
+) -> None:
+    """Python refuses to read an integer of more than 4300 digits (`ValueError`)."""
+    huge = "9" * 5000
+    turns = file("Tu etwas.").replace("submission:", f"turns: {huge}\nsubmission:")
+    default = file("Nenne {{n}}.", f"params:\n  n: {{ default: {huge} }}\n")
+    for text, line in ((turns, 4), (default, 6)):
+        d = read_action_text("ideen", text, SkillSets())
+        assert d.action is None
+        [(found, message)] = errors(d)
+        assert found == line and "zu viele Ziffern" in message
+    wf = init_workfolder(tmp_path / "wf")
+    for name, text in (("a", turns), ("b", default), ("c", file("Tu etwas."))):
+        (wf / ACTIONS_DIR / f"{name}.md").write_text(text.replace("ideen", name), "utf-8")
+    listed = {d.name: d for d in discover_actions(wf, discover_skills(wf / "skills"))}
+    assert {"a", "b", "c"} <= set(listed)
+    assert listed["a"].action is None and listed["b"].action is None
+    assert listed["c"].action is not None
+
+
 def test_an_action_without_placeholders_is_as_before() -> None:
     d = draft("Prüfe den Beweis.")
     assert d.action is not None and d.action.params == () and d.problems == ()
@@ -123,6 +183,7 @@ def test_an_action_without_placeholders_is_as_before() -> None:
 N = ActionParam("n", True, 5, 1, 10)
 F = ActionParam("f", True, None, 0.5, None)
 T = ActionParam("thema")
+U = ActionParam("u", True)  # a number without standard and bounds
 
 
 @pytest.mark.parametrize(
@@ -148,6 +209,17 @@ T = ActionParam("thema")
         (T, "a\x07b", None, "Steuer- oder Richtungszeichen"),
         (T, "a\tb", None, "Steuer- oder Richtungszeichen"),
         (T, "a‮b", None, "Steuer- oder Richtungszeichen"),
+        (T, "a\u2028b", None, "nur eine Zeile"),
+        (T, "a\u2029b", None, "nur eine Zeile"),
+        (T, "a\x85b", None, "nur eine Zeile"),
+        (F, "2.0", "2", None),  # a fractional parameter still drops „.0“
+        (U, "1e15", "1000000000000000", None),
+        (U, "1e16", None, "höchstens 10^15"),
+        (U, "1e308", None, "höchstens 10^15"),
+        (F, "-1e308", None, "höchstens 10^15"),
+        (U, "\u0663", None, "ist eine Zahl"),  # Arabic-Indic three
+        (U, "\uff13", None, "ist eine Zahl"),  # full-width three
+        (N, "1\uff10", None, "ist eine Zahl"),
     ],
 )
 def test_a_value_is_checked_as_the_mask_sends_it(
