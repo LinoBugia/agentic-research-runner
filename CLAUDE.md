@@ -3,7 +3,7 @@
 `arr` (agentic research runner) ist eine lokale Bibliothek für Mathe-Projekte plus Agent-Harness mit Web-GUI. arr startet Runs mit Claude- und ChatGPT-Agenten in eigenen Arbeitsordnern, mit Rollen und Gruppenchats; ein lokaler MCP-Agent (zum Beispiel Claude Code) kann sie aus seinem Chat heraus starten.
 
 - **Interne Doku liegt nur lokal** im Haupt-Ordner des Repos, nicht im Git (`research-docs/`, `umsetzung/`; im Git nur [umsetzung/Codeplan_Ablauf.md](umsetzung/Codeplan_Ablauf.md)). In Worktrees und Klonen fehlt sie: Pfade daher immer im Haupt-Ordner lesen.
-- **Öffentliche Doku** liegt in [docs/](docs/), auf Englisch und im Git. Einstieg: [Projects, Claude Code and skills](docs/projects-and-claude-code.md) und [Actions and the action loop](docs/action-loop.md).
+- **Öffentliche Doku** liegt in [docs/](docs/), auf Englisch und im Git. Einstieg: [Projects, local MCP agents and skills](docs/projects-and-mcp-agents.md) und [Actions and the action loop](docs/action-loop.md).
 - In Kommentaren im Code meint `docs/NN` (z. B. `docs/09 §4`) das Entwurfsdokument `research-docs/NN-…`; bis 13.11.2026 hieß der Ordner `docs/`.
 - Planung und Entwurf: [research-docs/](research-docs/) – Einstieg [00 Projektauftrag](research-docs/00-projektauftrag.md), [01 Architektur](research-docs/01-architektur.md)
 - Umsetzung: [umsetzung/](umsetzung/) – [Codeplan](umsetzung/Codeplan.md), [Arbeitsweise](umsetzung/Arbeitsweise.md)

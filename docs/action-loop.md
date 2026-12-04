@@ -204,5 +204,5 @@ runs/<run-id>/
 
 ## Related
 
-- [Projects, Claude Code and skills](projects-and-claude-code.md): what a project is and what a local MCP agent such as Claude Code may do.
+- [Projects, local MCP agents and skills](projects-and-mcp-agents.md): what a project is and what your own agent may do.
 - [Security](security.md): sandbox, approvals and what stays open.
