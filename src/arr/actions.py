@@ -16,12 +16,20 @@ built). Only `<name>.md` with a valid name counts; everything else in the folder
 A problem makes the action unusable (`Action` is None), except a *hint*: a tool skill the
 action names that is missing or broken. The file is fine then; the skill is not. The start
 mask shows such a skill unchecked and locked, with the way out (Entscheidung 14 of the user).
+
+Parameters (Auftrag W4c-07, Sammlung N35, research-docs/11 O10): every `{{name}}` in the task
+is a parameter (lower case letters, digits, `_`, a letter first, at most 32 characters);
+`params:` in the head may give it `default`, `min`, `max` and `doc` (the form of a flow's
+`params`). Other double braces stay text (`e^{{a+b}}`); the flow spelling `{{ params.n }}` and
+a word that is almost a name get a hint. `fill_params` puts the values in, in one pass, and
+`check_param_value` checks a value as the start mask sends it.
 """
 
 import contextlib
 import difflib
 import errno
 import json
+import math
 import os
 import re
 import secrets
@@ -45,7 +53,18 @@ ACTIONS_DIR = "actions"
 SUFFIX = ".md"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 INPUT_KINDS = ("file", "folder", "run", "phase", "submission", "channel", "transcript")
-HEAD_KEYS = ("name", "description", "submission", "inputs", "skills", "turns")
+HEAD_KEYS = ("name", "description", "submission", "inputs", "skills", "turns", "params")
+PARAM_KEYS = ("default", "min", "max", "doc")
+MAX_PARAMS = 20
+PARAM_DOC_MAX = 300
+PARAM_VALUE_MAX = 2000
+PARAM_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+"""A parameter name (always with `fullmatch`)."""
+_SLOT = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
+"""Double braces with what is between them (no braces inside)."""
+_ALMOST = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,40}")
+_NUMBER = re.compile(r"[+-]?(\d{1,15}(\.\d{0,15})?|\.\d{1,15})([eE][+-]?\d{1,3})?")
+_WHOLE = re.compile(r"[+-]?\d{1,15}")
 SUBMISSION_KEYS = ("format", "name", "choices")
 FORMATS = tuple(BUILTIN)
 """text, artifact, review, rating, list, decision"""
@@ -111,6 +130,29 @@ class Submission:
 
 
 @dataclass(frozen=True, slots=True)
+class ActionParam:
+    """A parameter of an action: a number when `default` is a number or `min`/`max` is set,
+    else a text. Without `default` the start needs a value."""
+
+    name: str
+    number: bool = False
+    default: str | int | float | None = None
+    min: int | float | None = None
+    max: int | float | None = None
+    doc: str = ""
+
+    @property
+    def required(self) -> bool:
+        return self.default is None
+
+    @property
+    def whole(self) -> bool:
+        """A number that must be a whole number: every given bound and default is one."""
+        given = [v for v in (self.default, self.min, self.max) if v is not None]
+        return self.number and all(isinstance(v, int) for v in given)
+
+
+@dataclass(frozen=True, slots=True)
 class Action:
     """A checked action. `inputs` are kinds as text (`INPUT_KINDS`), `skills` the tool skills
     named in the file (also a missing or broken one, see `ActionProblem.hint`), `task` the
@@ -126,6 +168,8 @@ class Action:
     skills_unusable: tuple[str, ...] = ()
     """Skills of `skills` the workfolder does not have or that are broken (each with a hint):
     a start leaves them out."""
+    params: tuple[ActionParam, ...] = ()
+    """The parameters, in the order of their first place in the task."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +197,7 @@ class ActionDraft:
     turns: int = DEFAULT_TURNS
     task: str = ""
     skills_unusable: tuple[str, ...] = ()
+    params: tuple[ActionParam, ...] = ()
     problems: tuple[ActionProblem, ...] = ()
     size: int = 0
 
@@ -169,6 +214,7 @@ class ActionDraft:
             turns=self.turns,
             task=self.task,
             skills_unusable=self.skills_unusable,
+            params=self.params,
         )
 
 
@@ -271,11 +317,17 @@ def read_action_text(name: str, text: str, skills: SkillSets) -> ActionDraft:
         return ActionDraft(name=name, task=text.strip(), problems=tuple(problems), size=size)
     head = match.group(1)
     head_end = 1 + head.count("\n") + 1  # line of the closing `---`
-    task = text[match.end() :].strip()
+    rest = text[match.end() :]
+    task = rest.strip()
+    task_line = text.count("\n", 0, match.end() + len(rest) - len(rest.lstrip())) + 1
     values: dict[str, Any] = {"name": name, "task": task, "size": size}
     data = _load_head(head, problems)
+    slots = _slots(task, task_line, problems)
     if data is not None:
         _check_head(data, name, problems, values, skills)
+        values["params"] = _check_params(data, problems, slots)
+    else:
+        values["params"] = tuple(ActionParam(n) for n in slots)
     if not task:
         problems.add(
             head_end + 1,
@@ -450,6 +502,258 @@ def _check_head(
         )
     else:
         values["turns"] = turns
+
+
+# --------------------------------------------------------------------------------------------
+# Parameters (Auftrag W4c-07 §6.1)
+# --------------------------------------------------------------------------------------------
+
+
+def _slots(task: str, first_line: int, problems: _Problems) -> dict[str, int]:
+    """The parameter names of the task with the line of their first place (in that order);
+    hints for the flow spelling and for a word that is almost a name; a problem past
+    `MAX_PARAMS`."""
+    names: dict[str, int] = {}
+    for found in _SLOT.finditer(task):
+        inner = found.group(1)
+        where = first_line + task.count("\n", 0, found.start())
+        if PARAM_NAME_RE.fullmatch(inner):
+            if inner in names:
+                continue
+            if len(names) == MAX_PARAMS:
+                problems.add(
+                    where,
+                    f"Eine Action hat höchstens {MAX_PARAMS} Parameter; „{{{{{inner}}}}}“ ist "
+                    "einer zu viel. Fasse Werte zusammen oder schreib sie in den Text.",
+                    "params",
+                )
+                continue
+            names[inner] = where
+        elif inner.startswith("params.") and PARAM_NAME_RE.fullmatch(inner[7:]):
+            name = inner[7:]
+            problems.hint(
+                where,
+                f"„{found.group(0)}“ ist die Schreibweise der Flows. In einer Action schreibst du "
+                f"{{{{{name}}}}}; so bleibt es Text.",
+                "params",
+            )
+        elif _ALMOST.fullmatch(inner):
+            guess = re.sub(r"[^a-z0-9_]", "_", inner.lower())
+            problems.hint(
+                where,
+                f"„{found.group(0)}“ ist kein Parameter: Ein Name hat nur Kleinbuchstaben, "
+                f"Ziffern und _, z. B. {{{{{guess}}}}}. So bleibt es Text.",
+                "params",
+            )
+    return names
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _check_params(
+    data: dict[Any, Any], problems: _Problems, slots: dict[str, int]
+) -> tuple[ActionParam, ...]:
+    """`params:` of the head against the names of the task; the parameters in task order."""
+    raw = data.get("params")
+    specs: dict[str, ActionParam] = {}
+    if raw is not None and not isinstance(raw, dict):
+        problems.add(
+            _key_line(data, "params", 1),
+            "„params“ muss eine Zuordnung sein, z. B. params: { n: { default: 5, min: 1 } }.",
+            "params",
+        )
+        raw = None
+    for key, spec in (raw or {}).items():
+        line = _key_line(raw, key, _key_line(data, "params", 1))
+        word = str(key)
+        if not isinstance(key, str) or not PARAM_NAME_RE.fullmatch(key):
+            problems.add(
+                line,
+                f"Ungültiger Parametername „{_CONTROL.sub('�', word)[:40]}“. Erlaubt sind "
+                "Kleinbuchstaben, Ziffern und _, am Anfang ein Buchstabe, z. B. anzahl_ideen.",
+                "params",
+            )
+            continue
+        param = _check_param(key, spec, line, problems)
+        if param is None:
+            continue
+        if key not in slots:
+            problems.hint(
+                line,
+                f"Der Parameter „{key}“ kommt im Auftrag nicht vor. Schreib {{{{{key}}}}} an die "
+                "Stelle, an der der Wert stehen soll, oder nimm den Eintrag heraus.",
+                "params",
+            )
+            continue
+        specs[key] = param
+    return tuple(specs.get(name) or ActionParam(name) for name in slots)
+
+
+def _check_param(name: str, spec: Any, line: int, problems: _Problems) -> ActionParam | None:
+    if spec is None:
+        spec = {}
+    if not isinstance(spec, dict):
+        problems.add(
+            line,
+            f"Die Angaben zu „{name}“ müssen eine Zuordnung sein, z. B. {name}: {{ default: 5 }}.",
+            "params",
+        )
+        return None
+    ok = True
+    for key in spec:
+        if key not in PARAM_KEYS:
+            word = _CONTROL.sub("�", str(key))[:40]
+            guess = _suggest(word, PARAM_KEYS)
+            hint = f"Meintest du „{guess}“?" if guess else f"Erlaubt sind {_listing(PARAM_KEYS)}."
+            problems.add(
+                _key_line(spec, key, line),
+                f"Unbekannte Angabe „{word}“ bei „{name}“. {hint}",
+                "params",
+            )
+            ok = False
+    default, low, high, doc = (spec.get(k) for k in PARAM_KEYS)
+    if default is not None and not (_number(default) or isinstance(default, str)):
+        problems.add(
+            _key_line(spec, "default", line),
+            f"„default“ von „{name}“ muss ein Text oder eine Zahl sein, kein Wahrheitswert und "
+            "keine Liste.",
+            "params",
+        )
+        ok = False
+    for key, bound in (("min", low), ("max", high)):
+        if bound is not None and not _number(bound):
+            problems.add(
+                _key_line(spec, key, line),
+                f"„{key}“ von „{name}“ muss eine Zahl sein, z. B. {key}: 1.",
+                "params",
+            )
+            ok = False
+    if doc is not None and (not isinstance(doc, str) or len(doc) > PARAM_DOC_MAX):
+        problems.add(
+            _key_line(spec, "doc", line),
+            f"„doc“ von „{name}“ muss ein Satz sein, höchstens {PARAM_DOC_MAX} Zeichen.",
+            "params",
+        )
+        ok = False
+    if not ok:
+        return None
+    number = _number(default) or low is not None or high is not None
+    if number and isinstance(default, str):
+        problems.add(
+            _key_line(spec, "default", line),
+            f"„{name}“ hat Grenzen, also ist der Standard eine Zahl. Schreib default: 5 statt "
+            "eines Textes.",
+            "params",
+        )
+        return None
+    if isinstance(default, str) and _text_problem(default) is not None:
+        problems.add(
+            _key_line(spec, "default", line),
+            f"Der Standard von „{name}“: {_text_problem(default)}",
+            "params",
+        )
+        return None
+    if low is not None and high is not None and low > high:
+        problems.add(
+            _key_line(spec, "min", line),
+            f"Bei „{name}“ ist min ({low}) größer als max ({high}). Tausche die Werte.",
+            "params",
+        )
+        return None
+    if _number(default) and (
+        (low is not None and default < low) or (high is not None and default > high)
+    ):
+        problems.add(
+            _key_line(spec, "default", line),
+            f"Der Standard {default} von „{name}“ liegt nicht zwischen min und max. Wähle einen "
+            "Standard innerhalb der Grenzen.",
+            "params",
+        )
+        return None
+    return ActionParam(
+        name=name,
+        number=number,
+        default=default,
+        min=low,
+        max=high,
+        doc=" ".join(doc.split()) if isinstance(doc, str) else "",
+    )
+
+
+def _text_problem(value: str) -> str | None:
+    """Why a text value is no parameter value (German, with what to do), None if it is one."""
+    if "\n" in value or "\r" in value:
+        return "Ein Wert hat nur eine Zeile. Nimm die Zeilenumbrüche heraus."
+    if len(value) > PARAM_VALUE_MAX:
+        return f"Ein Wert hat höchstens {PARAM_VALUE_MAX} Zeichen. Kürze ihn."
+    if _CONTROL.search(value) or "\t" in value or _BIDI.search(value):
+        return "Der Wert enthält Steuer- oder Richtungszeichen. Nimm sie heraus."
+    return None
+
+
+def number_text(value: int | float) -> str:
+    """A number in the usual spelling: `3`, not `3.0`; `2.5`."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def check_param_value(param: ActionParam, raw: str) -> tuple[str | None, str | None]:
+    """(the text put into the task, None) or (None, a German sentence for the field). An
+    empty value takes the default; a parameter without one needs a value."""
+    text = raw.strip()
+    if not text:
+        if param.default is None:
+            return None, f"Trag einen Wert für „{param.name}“ ein."
+        return (number_text(param.default) if _number(param.default) else str(param.default)), None
+    if not param.number:
+        problem = _text_problem(raw)
+        return (None, problem) if problem else (text, None)
+    spelled = text.replace(",", ".") if text.count(",") == 1 and "." not in text else text
+    if not _NUMBER.fullmatch(spelled):
+        return None, f"„{param.name}“ ist eine Zahl. Gib eine Zahl ein, z. B. {_example(param)}."
+    value: int | float = int(spelled) if _WHOLE.fullmatch(spelled) else float(spelled)
+    if not math.isfinite(value):
+        return None, f"„{param.name}“ ist eine Zahl. Gib eine Zahl ein, z. B. {_example(param)}."
+    if param.whole and not float(value).is_integer():
+        return None, f"„{param.name}“ ist eine ganze Zahl. Gib z. B. {_example(param)} ein."
+    if (param.min is not None and value < param.min) or (
+        param.max is not None and value > param.max
+    ):
+        return None, f"„{param.name}“ muss {_bounds(param)} liegen."
+    if param.whole:
+        value = int(value)
+    return number_text(value), None
+
+
+def _example(param: ActionParam) -> str:
+    for value in (param.default, param.min, param.max):
+        if _number(value):
+            return number_text(value)  # type: ignore[arg-type]
+    return "3"
+
+
+def _bounds(param: ActionParam) -> str:
+    low = number_text(param.min) if param.min is not None else None
+    high = number_text(param.max) if param.max is not None else None
+    if low is not None and high is not None:
+        return f"zwischen {low} und {high}"
+    return f"bei mindestens {low}" if low is not None else f"bei höchstens {high}"
+
+
+def fill_params(task: str, values: dict[str, str]) -> str:
+    """The task with the values in, in one pass: a `{{x}}` inside a value stays text, and only
+    the task changes (never the addition or the list of inputs, which callers add after)."""
+
+    def put(found: re.Match[str]) -> str:
+        inner = found.group(1)
+        if PARAM_NAME_RE.fullmatch(inner) and inner in values:
+            return values[inner]
+        return found.group(0)
+
+    return _SLOT.sub(put, task)
 
 
 def _check_submission(data: dict[Any, Any], problems: _Problems, line: Any) -> Submission | None:
