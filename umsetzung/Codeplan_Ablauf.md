@@ -35,17 +35,22 @@ Welle 4b  W4b-00 Ist-Erhebung ─► W4b-01 Abgaben ─► W4b-02a Schema (Tor) 
                                                                          ├─► W4b-05a Ordner (+W5-00) ───────────────┼─► W4b-06a Vorlagen ──┼─► W4b-06b Rückbau ─► W4b-08 E2E
                                                                          └─► W4b-05b Kontext ───────────────────────┴─► W4b-07 Oberfläche ─┘
                                 │
-Welle 4c  (Aufträge folgen nach dem Wellen-Init) ──► M2
+Welle 4c  W4c-01 Prototyp Actions ──┬─► Tor 1 ─┬─► W4c-03 Action-Dateien ─► W4c-04 Action-Run ─► W4c-05 Start-Maske ─┬─► Tor 2 ─► W4c-07 Parameter
+          W4c-02 Prototyp Projekte ─┘          └─► W4c-06 Projektseite ─────────────────────────────────────────────┘
+          Flows (Zuschnitt folgt): Konzept ─► Prototyp Phasen-Definition ─► Umbau des Runners ─► moderated ─► Doku, Live-Läufe ─► M2
                                 │
 Welle 5   W5-00 Spike eigener macOS-Benutzer (parallel zu 4b) ─► W5-03 Robustheit + Härtung ─┐
           W5-01 Usage & Speicher ───────────────────────────────────────────┼─► W5-04 Usability-Test + Feinschliff ─► M3 = v1
           W5-02 Onboarding ─────────────────────────────────────────────────┘
+          W5-05 Oberfläche auf Englisch
 ```
 
 Welle 4: W4-01 und W4-03 starten, wenn W4-00 und W4-02 gemerged sind; W4-05 braucht W4-02 und W4-03.
 
-Welle 4b (Phasen-Baukasten, eingefügt am 13.11.2026): Eine Research-Group besteht aus Agenten und Phasen; die fünf bisherigen Topologien werden zu Vorlagen. Das Konzept steht in [docs/research-groups.md](../docs/research-groups.md). Die Welle ist seit dem 27.11.2026 abgeschlossen.
+Welle 4b (Phasen-Baukasten, eingefügt am 13.11.2026): Ein Run besteht aus Agenten und Phasen mit Actions und Gates; die fünf bisherigen Topologien werden zu Vorlagen. Die Welle ist seit dem 27.11.2026 abgeschlossen.
 
 Zuschnitt der Welle 4b vom 17.11.2026: Nach dem Torauftrag W4b-02a (Schema) laufen Runner (W4b-02b), Ordner (W4b-05a) und Kontext (W4b-05b) nebeneinander. W4b-03 und W4b-09 brauchen den Runner, W4b-04 braucht W4b-03. W4b-06 ist seit dem 22.11.2026 geteilt: W4b-06a (Vorlagen) braucht W4b-03, W4b-05a und W4b-05b und läuft neben W4b-04 und W4b-07; W4b-06b (Rückbau der alten Topologien) folgt, wenn die drei gemerged sind; W4b-07 braucht W4b-03, W4b-05b und W4b-09. Der Spike W5-00 läuft von Anfang an parallel, sein Ergebnis geht in W4b-05a ein.
 
-Welle 4c (eingefügt am 27.11.2026): Feinschliff an Namen, Ansichten und Dateiformaten nach den ersten Live-Läufen. Der Zuschnitt in Aufträge folgt nach dem Wellen-Init. Der Meilenstein M2 liegt am Ende dieser Welle.
+Welle 4c (eingefügt am 27.11.2026): Klarheit bei Namen, Ansichten und Dateiformaten nach den ersten Live-Läufen. Teil 1 ist gebaut (Stand 04.12.2026): Actions als einzelne Dateien mit Parametern, die allein als Run starten, mit Eingaben aus dem Projekt und aus früheren Runs, dazu die Projektseite; beschrieben in [docs/action-loop.md](../docs/action-loop.md). Nach zwei Prototypen (W4c-01, W4c-02) und der Durchsicht am Tor 1 liefen W4c-03 und W4c-06 nebeneinander; W4c-04 und W4c-05 bauen auf W4c-03 auf. Tor 2 war der erste echte Action-Run, W4c-07 seine Nacharbeit. Teil 2 sind die Flows auf der Grundlage der Actions: Konzept, Prototyp der Phasen-Definition, Umbau des Runners, danach `moderated` als eigener Teil. Der Zuschnitt in Aufträge folgt. Der Meilenstein M2 liegt am Ende dieser Welle.
+
+Welle 5: W5-05 (Oberfläche auf Englisch) ist am 04.12.2026 dazugekommen.
